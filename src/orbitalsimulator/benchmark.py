@@ -95,6 +95,8 @@ def main() -> None:
                              help="use one independent exact state_at cache per worker")
     cache_group.add_argument("--shared-cache-state-at", action="store_true",
                              help="use one exact state_at cache shared by all worker processes")
+    cache_group.add_argument("--thread-cache-state-at", action="store_true",
+                             help="use worker threads with one exact state_at cache shared in-process")
     parser.add_argument("--sample-pairs", type=int, default=1000,
                         help="uniform reservoir sample size; 0 means all pairs")
     parser.add_argument("--geometry", choices=("deployed", "stowed", "both"), default="deployed")
@@ -147,6 +149,7 @@ def main() -> None:
         worker_batch_size=args.worker_batch_size,
         cache_state_at=args.cache_state_at,
         shared_cache_state_at=args.shared_cache_state_at,
+        thread_cache_state_at=args.thread_cache_state_at,
         horizon_s=args.horizon_days*86400.0,
         screening_tolerance_s=args.screening_tolerance_s,
         refinement_tolerance_s=args.refinement_tolerance_s,

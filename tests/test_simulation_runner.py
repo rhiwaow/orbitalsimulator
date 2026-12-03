@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -195,11 +196,57 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(metrics.state_cache_misses, 2)
         self.assertEqual(metrics.state_cache_hits, 6)
 
+    def test_thread_cache_is_shared_across_batches(self):
+        scenario, graph, body = self._scenario_and_graph()
+        config = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+            workers=2,
+            worker_batch_size=1,
+            thread_cache_state_at=True,
+        )
+
+        barrier = threading.Barrier(2)
+
+        def repeated_state_queries(first, second, *args, **kwargs):
+            barrier.wait(timeout=5.0)
+            first.state_at(123.0)
+            first.state_at(123.0)
+            second.state_at(456.0)
+            second.state_at(456.0)
+            return []
+
+        with patch(
+            "orbitalsimulator.simulation.find_collision_candidate_intervals",
+            side_effect=repeated_state_queries,
+        ):
+            metrics = _run_pair_stream(
+                scenario, graph, body, config,
+                ((scenario.failures[0], scenario.failures[1]),) * 2,
+                2, False, "all",
+            )
+
+        self.assertEqual(metrics.processed_pairs, 2)
+        self.assertEqual(metrics.state_propagation_calls, 8)
+        self.assertEqual(metrics.state_cache_misses, 2)
+        self.assertEqual(metrics.state_cache_hits, 6)
+        self.assertEqual(
+            metrics.state_cache_hits + metrics.state_cache_misses,
+            metrics.state_propagation_calls,
+        )
+
     def test_cache_modes_are_mutually_exclusive(self):
         with self.assertRaises(ValueError):
             SimulationConfig(cache_state_at=True, shared_cache_state_at=True)
         with self.assertRaises(ValueError):
+            SimulationConfig(shared_cache_state_at=True, thread_cache_state_at=True)
+        with self.assertRaises(ValueError):
+            SimulationConfig(cache_state_at=True, thread_cache_state_at=True)
+        with self.assertRaises(ValueError):
             SimulationConfig(workers=1, shared_cache_state_at=True)
+        with self.assertRaises(ValueError):
+            SimulationConfig(workers=1, thread_cache_state_at=True)
 
     def test_state_cache_can_be_enabled_with_multiple_processes(self):
         config = SimulationConfig(workers=2, cache_state_at=True)
