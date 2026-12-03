@@ -53,7 +53,7 @@ class SimulationConfig:
 
     @property
     def end_s(self) -> float:
-        """Exclusive? No: the closed interval endpoint checked by the detector."""
+        """End of the closed interval, measured from the orbital epoch."""
         return self.start_s + self.horizon_s
 
 
