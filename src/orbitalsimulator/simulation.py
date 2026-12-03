@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from multiprocessing import Manager
 from itertools import islice
 import math
 import resource
@@ -35,6 +36,7 @@ class SimulationConfig:
     workers: int = 1
     worker_batch_size: int = 8
     cache_state_at: bool = False
+    shared_cache_state_at: bool = False
 
     def __post_init__(self) -> None:
         finite = (self.start_s, self.horizon_s, self.screening_tolerance_s,
@@ -51,6 +53,10 @@ class SimulationConfig:
             raise ValueError("margin must be non-negative and interval budget positive")
         if self.workers < 1 or self.worker_batch_size < 1:
             raise ValueError("workers and worker_batch_size must be positive")
+        if self.cache_state_at and self.shared_cache_state_at:
+            raise ValueError("per-worker and shared state_at caches are mutually exclusive")
+        if self.shared_cache_state_at and self.workers < 2:
+            raise ValueError("shared state_at caching requires at least two workers")
         if self.max_pairs is not None and self.max_pairs < 0:
             raise ValueError("max_pairs must be non-negative")
         if self.time_budget_s is not None and (
@@ -129,14 +135,22 @@ def _peak_rss_mb() -> float:
 _WORKER_BODY: CollisionBody | None = None
 _WORKER_CONFIG: SimulationConfig | None = None
 _WORKER_STATE_CACHE: dict[tuple[int, float], object] | None = None
+_SHARED_STATE_CACHE = None
+_SHARED_STATE_CACHE_LOCK = None
 _WORKER_SATELLITE_IDS_BY_ORBIT: dict[int, int] = {}
 
 
-def _initialise_pair_worker(body: CollisionBody, config: SimulationConfig) -> None:
+def _initialise_pair_worker(
+    body: CollisionBody, config: SimulationConfig,
+    shared_cache=None, shared_cache_lock=None,
+) -> None:
     global _WORKER_BODY, _WORKER_CONFIG, _WORKER_STATE_CACHE
+    global _SHARED_STATE_CACHE, _SHARED_STATE_CACHE_LOCK
     _WORKER_BODY = body
     _WORKER_CONFIG = config
     _WORKER_STATE_CACHE = {} if config.cache_state_at else None
+    _SHARED_STATE_CACHE = shared_cache
+    _SHARED_STATE_CACHE_LOCK = shared_cache_lock
 
 
 def _evaluate_pair_batch(
@@ -161,9 +175,24 @@ def _evaluate_pair_batch(
 
     def counted_state_at(orbit: KeplerOrbit, elapsed_s: float):
         counts["state_calls"] += 1
+        key = (_WORKER_SATELLITE_IDS_BY_ORBIT[id(orbit)], elapsed_s)
+        if _SHARED_STATE_CACHE is not None:
+            # Serialize lookup, propagation on a miss, and insertion so two
+            # workers cannot compute the same missing key concurrently.
+            _SHARED_STATE_CACHE_LOCK.acquire()
+            try:
+                state = _SHARED_STATE_CACHE.get(key)
+                if state is not None:
+                    counts["state_cache_hits"] += 1
+                    return state
+                counts["state_cache_misses"] += 1
+                state = original_state_at(orbit, elapsed_s)
+                _SHARED_STATE_CACHE[key] = state
+                return state
+            finally:
+                _SHARED_STATE_CACHE_LOCK.release()
         if _WORKER_STATE_CACHE is None:
             return original_state_at(orbit, elapsed_s)
-        key = (_WORKER_SATELLITE_IDS_BY_ORBIT[id(orbit)], elapsed_s)
         if key in _WORKER_STATE_CACHE:
             counts["state_cache_hits"] += 1
             return _WORKER_STATE_CACHE[key]
@@ -295,10 +324,13 @@ def _run_parallel_pair_stream(
         last_progress_pairs = totals["processed"]
         last_progress_time = now
 
+    manager = Manager() if config.shared_cache_state_at else None
+    shared_cache = manager.dict() if manager is not None else None
+    shared_cache_lock = manager.Lock() if manager is not None else None
     with ProcessPoolExecutor(
         max_workers=config.workers,
         initializer=_initialise_pair_worker,
-        initargs=(body, config),
+        initargs=(body, config, shared_cache, shared_cache_lock),
     ) as executor:
         while pending or not exhausted_batches:
             while not exhausted_batches and len(pending) < max_pending:
@@ -330,6 +362,8 @@ def _run_parallel_pair_stream(
                         totals[key] += value
                 report_progress()
 
+    if manager is not None:
+        manager.shutdown()
     elapsed = time.perf_counter() - start
     if config.max_pairs is not None and totals["processed"] < min(config.max_pairs, theoretical_pairs):
         exhausted_stream = False
