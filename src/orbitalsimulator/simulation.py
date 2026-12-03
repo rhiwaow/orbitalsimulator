@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from multiprocessing import Manager
 from itertools import islice
 import math
 import resource
+import threading
 import time
 from typing import Callable, Iterable, Iterator
 
@@ -37,6 +38,7 @@ class SimulationConfig:
     worker_batch_size: int = 8
     cache_state_at: bool = False
     shared_cache_state_at: bool = False
+    thread_cache_state_at: bool = False
 
     def __post_init__(self) -> None:
         finite = (self.start_s, self.horizon_s, self.screening_tolerance_s,
@@ -53,10 +55,11 @@ class SimulationConfig:
             raise ValueError("margin must be non-negative and interval budget positive")
         if self.workers < 1 or self.worker_batch_size < 1:
             raise ValueError("workers and worker_batch_size must be positive")
-        if self.cache_state_at and self.shared_cache_state_at:
-            raise ValueError("per-worker and shared state_at caches are mutually exclusive")
-        if self.shared_cache_state_at and self.workers < 2:
-            raise ValueError("shared state_at caching requires at least two workers")
+        cache_modes = (self.cache_state_at, self.shared_cache_state_at, self.thread_cache_state_at)
+        if sum(cache_modes) > 1:
+            raise ValueError("state_at cache modes are mutually exclusive")
+        if (self.shared_cache_state_at or self.thread_cache_state_at) and self.workers < 2:
+            raise ValueError("shared and threaded state_at caching require at least two workers")
         if self.max_pairs is not None and self.max_pairs < 0:
             raise ValueError("max_pairs must be non-negative")
         if self.time_budget_s is not None and (
@@ -138,6 +141,32 @@ _WORKER_STATE_CACHE: dict[tuple[int, float], object] | None = None
 _SHARED_STATE_CACHE = None
 _SHARED_STATE_CACHE_LOCK = None
 _WORKER_SATELLITE_IDS_BY_ORBIT: dict[int, int] = {}
+_THREAD_STATE_CONTEXT = threading.local()
+_THREAD_STATE_AT_PATCH_LOCK = threading.Lock()
+_THREAD_ORIGINAL_STATE_AT = KeplerOrbit.state_at
+
+
+def _thread_state_at(orbit: KeplerOrbit, elapsed_s: float):
+    context = getattr(_THREAD_STATE_CONTEXT, "context", None)
+    if context is None:
+        return _THREAD_ORIGINAL_STATE_AT(orbit, elapsed_s)
+    return context["counted_state_at"](orbit, elapsed_s)
+
+
+def _evaluate_pair_batch_thread(
+    pairs: tuple[tuple[FailedSatellite, FailedSatellite], ...],
+    shared_cache: dict[tuple[int, float], object],
+    shared_cache_lock: threading.Lock,
+) -> dict[str, int | float]:
+    """Evaluate a batch with a thread-local state_at dispatcher."""
+    _THREAD_STATE_CONTEXT.context = {
+        "cache": shared_cache,
+        "lock": shared_cache_lock,
+    }
+    try:
+        return _evaluate_pair_batch(pairs)
+    finally:
+        del _THREAD_STATE_CONTEXT.context
 
 
 def _initialise_pair_worker(
@@ -167,15 +196,42 @@ def _evaluate_pair_batch(
         "unresolved": 0, "budget_errors": 0, "state_calls": 0,
         "state_cache_hits": 0, "state_cache_misses": 0,
     }
-    original_state_at = KeplerOrbit.state_at
-    _WORKER_SATELLITE_IDS_BY_ORBIT.clear()
+    thread_context = getattr(_THREAD_STATE_CONTEXT, "context", None)
+    original_state_at = _THREAD_ORIGINAL_STATE_AT if thread_context is not None else KeplerOrbit.state_at
+    satellite_ids_by_orbit = {} if thread_context is not None else _WORKER_SATELLITE_IDS_BY_ORBIT
+    satellite_ids_by_orbit.clear()
     for first, second in pairs:
-        _WORKER_SATELLITE_IDS_BY_ORBIT[id(first.orbit)] = first.satellite_id
-        _WORKER_SATELLITE_IDS_BY_ORBIT[id(second.orbit)] = second.satellite_id
+        satellite_ids_by_orbit[id(first.orbit)] = first.satellite_id
+        satellite_ids_by_orbit[id(second.orbit)] = second.satellite_id
 
     def counted_state_at(orbit: KeplerOrbit, elapsed_s: float):
         counts["state_calls"] += 1
-        key = (_WORKER_SATELLITE_IDS_BY_ORBIT[id(orbit)], elapsed_s)
+        key = (satellite_ids_by_orbit[id(orbit)], elapsed_s)
+        if thread_context is not None:
+            with thread_context["lock"]:
+                entry = thread_context["cache"].get(key)
+                if entry is None:
+                    pending_state = Future()
+                    thread_context["cache"][key] = pending_state
+                    owns_computation = True
+                else:
+                    owns_computation = False
+            if owns_computation:
+                try:
+                    state = original_state_at(orbit, elapsed_s)
+                except BaseException as error:
+                    with thread_context["lock"]:
+                        if thread_context["cache"].get(key) is pending_state:
+                            del thread_context["cache"][key]
+                    pending_state.set_exception(error)
+                    raise
+                with thread_context["lock"]:
+                    thread_context["cache"][key] = state
+                pending_state.set_result(state)
+                counts["state_cache_misses"] += 1
+                return state
+            counts["state_cache_hits"] += 1
+            return entry.result() if isinstance(entry, Future) else entry
         if _SHARED_STATE_CACHE is not None:
             # Serialize lookup, propagation on a miss, and insertion so two
             # workers cannot compute the same missing key concurrently.
@@ -201,7 +257,10 @@ def _evaluate_pair_batch(
         _WORKER_STATE_CACHE[key] = state
         return state
 
-    KeplerOrbit.state_at = counted_state_at
+    if thread_context is not None:
+        thread_context["counted_state_at"] = counted_state_at
+    else:
+        KeplerOrbit.state_at = counted_state_at
     try:
         for first, second in pairs:
             counts["processed"] += 1
@@ -248,7 +307,8 @@ def _evaluate_pair_batch(
             else:
                 counts["unresolved"] += 1
     finally:
-        KeplerOrbit.state_at = original_state_at
+        if thread_context is None:
+            KeplerOrbit.state_at = original_state_at
     counts["peak_worker_rss_mb"] = _peak_rss_mb()
     return counts
 
@@ -381,6 +441,120 @@ def _run_parallel_pair_stream(
     )
 
 
+
+def _run_threaded_pair_stream(
+    scenario: FailureScenario, graph: PlaneInteractionGraph, body: CollisionBody,
+    config: SimulationConfig, pairs: Iterable[tuple[FailedSatellite, FailedSatellite]],
+    theoretical_pairs: int, sampled_run: bool, pair_category: str,
+    progress_callback: ProgressCallback | None,
+    progress_interval_pairs: int, progress_interval_seconds: float,
+) -> SimulationMetrics:
+    """Bounded thread-pool execution with one exact cache shared by all threads."""
+    if progress_interval_pairs < 1:
+        raise ValueError("progress_interval_pairs must be positive")
+    if not math.isfinite(progress_interval_seconds) or progress_interval_seconds <= 0.0:
+        raise ValueError("progress_interval_seconds must be finite and positive")
+
+    start = time.perf_counter()
+    deadline = None if config.time_budget_s is None else start + config.time_budget_s
+    totals = {
+        "processed": 0, "clear": 0, "coarse_pairs": 0,
+        "coarse_intervals": 0, "refined_pairs": 0,
+        "refined_intervals": 0, "sampled_contacts": 0,
+        "unresolved": 0, "budget_errors": 0, "state_calls": 0,
+        "state_cache_hits": 0, "state_cache_misses": 0,
+    }
+    exhausted_stream = True
+    batches = iter(_pair_batches(pairs, config.worker_batch_size, config.max_pairs))
+    pending = set()
+    exhausted_batches = False
+    last_progress_pairs = 0
+    last_progress_time = start
+    max_pending = config.workers * 2
+    shared_cache: dict[tuple[int, float], object] = {}
+    shared_cache_lock = threading.Lock()
+
+    def report_progress(force: bool = False) -> None:
+        nonlocal last_progress_pairs, last_progress_time
+        if progress_callback is None or totals["processed"] == 0:
+            return
+        if force and totals["processed"] == last_progress_pairs:
+            return
+        now = time.perf_counter()
+        if not force and (
+            totals["processed"] - last_progress_pairs < progress_interval_pairs
+            and now - last_progress_time < progress_interval_seconds
+        ):
+            return
+        progress_callback(SimulationProgress(
+            totals["processed"], theoretical_pairs, totals["clear"],
+            totals["coarse_pairs"], totals["coarse_intervals"],
+            totals["refined_pairs"], totals["refined_intervals"],
+            totals["sampled_contacts"], totals["unresolved"],
+            totals["budget_errors"], totals["state_calls"],
+            totals["state_cache_hits"], totals["state_cache_misses"], now - start,
+        ))
+        last_progress_pairs = totals["processed"]
+        last_progress_time = now
+
+    _initialise_pair_worker(body, config)
+    with _THREAD_STATE_AT_PATCH_LOCK:
+        original_state_at = KeplerOrbit.state_at
+        global _THREAD_ORIGINAL_STATE_AT
+        _THREAD_ORIGINAL_STATE_AT = original_state_at
+        KeplerOrbit.state_at = _thread_state_at
+        try:
+            with ThreadPoolExecutor(max_workers=config.workers) as executor:
+                while pending or not exhausted_batches:
+                    while not exhausted_batches and len(pending) < max_pending:
+                        if deadline is not None and time.perf_counter() >= deadline:
+                            exhausted_stream = False
+                            exhausted_batches = True
+                            break
+                        try:
+                            batch = next(batches)
+                        except StopIteration:
+                            exhausted_batches = True
+                            break
+                        pending.add(executor.submit(
+                            _evaluate_pair_batch_thread, batch,
+                            shared_cache, shared_cache_lock,
+                        ))
+                    if not pending:
+                        break
+                    done, pending = wait(
+                        pending, timeout=progress_interval_seconds,
+                        return_when=FIRST_COMPLETED,
+                    )
+                    if not done:
+                        report_progress()
+                        continue
+                    for future in done:
+                        result = future.result()
+                        for key, value in result.items():
+                            if key == "peak_worker_rss_mb":
+                                continue
+                            totals[key] += value
+                        report_progress()
+        finally:
+            KeplerOrbit.state_at = original_state_at
+
+    elapsed = time.perf_counter() - start
+    if config.max_pairs is not None and totals["processed"] < min(config.max_pairs, theoretical_pairs):
+        exhausted_stream = False
+    report_progress(force=True)
+    return SimulationMetrics(
+        scenario.name, scenario.failed_count, graph.retained_cross_plane_pairs,
+        theoretical_pairs, totals["processed"], totals["clear"],
+        totals["coarse_pairs"], totals["coarse_intervals"],
+        totals["refined_pairs"], totals["refined_intervals"],
+        totals["sampled_contacts"], totals["unresolved"],
+        totals["budget_errors"], totals["state_calls"],
+        totals["state_cache_hits"], totals["state_cache_misses"], elapsed,
+        _peak_rss_mb(), 0.0, exhausted_stream and totals["processed"] == theoretical_pairs,
+        sampled_run, pair_category, config.start_s, config.end_s,
+    )
+
 def _run_pair_stream(
     scenario: FailureScenario, graph: PlaneInteractionGraph, body: CollisionBody,
     config: SimulationConfig, pairs: Iterable[tuple[FailedSatellite, FailedSatellite]],
@@ -389,6 +563,12 @@ def _run_pair_stream(
     progress_interval_pairs: int = 1000,
     progress_interval_seconds: float = 5.0,
 ) -> SimulationMetrics:
+    if config.thread_cache_state_at:
+        return _run_threaded_pair_stream(
+            scenario, graph, body, config, pairs, theoretical_pairs,
+            sampled_run, pair_category, progress_callback,
+            progress_interval_pairs, progress_interval_seconds,
+        )
     if config.workers > 1:
         return _run_parallel_pair_stream(
             scenario, graph, body, config, pairs, theoretical_pairs,
