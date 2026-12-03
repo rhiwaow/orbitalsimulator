@@ -7,6 +7,7 @@ earliest. Any interval that remains unresolved is reported explicitly.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 from orbitalsimulator.collision import CollisionBody, collision_distance
 from orbitalsimulator.conservative import (
@@ -64,10 +65,25 @@ def find_first_contact(
     remain unresolved. They are never treated as proof of no contact.
     max_intervals applies independently to initial screening and refinement.
     """
+    values = (start_s, end_s, time_tolerance_s, numerical_margin_m)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("time bounds, tolerance and margin must be finite")
+    if end_s < start_s:
+        raise ValueError("end_s must be greater than or equal to start_s")
+    if time_tolerance_s <= 0.0:
+        raise ValueError("time_tolerance_s must be positive")
+    if numerical_margin_m < 0.0:
+        raise ValueError("numerical_margin_m must be non-negative")
+    if max_intervals < 1:
+        raise ValueError("max_intervals must be positive")
+
     if refinement_time_tolerance_s is None:
         refinement_time_tolerance_s = time_tolerance_s / 16.0
-    if refinement_time_tolerance_s <= 0.0:
-        raise ValueError("refinement_time_tolerance_s must be positive")
+    if (
+        not math.isfinite(refinement_time_tolerance_s)
+        or refinement_time_tolerance_s <= 0.0
+    ):
+        raise ValueError("refinement_time_tolerance_s must be finite and positive")
     if refinement_time_tolerance_s > time_tolerance_s:
         raise ValueError(
             "refinement_time_tolerance_s must not exceed time_tolerance_s"
