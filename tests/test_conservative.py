@@ -2,7 +2,11 @@ import math
 import unittest
 
 from orbitalsimulator.collision import CollisionBody
-from orbitalsimulator.conservative import (\n    CollisionCandidateInterval,\n    find_collision_candidate_intervals,\n    refine_collision_candidate_intervals,\n)
+from orbitalsimulator.conservative import (
+    CollisionCandidateInterval,
+    find_collision_candidate_intervals,
+    refine_collision_candidate_intervals,
+)
 from orbitalsimulator.orbit import KeplerOrbit
 
 MU_EARTH = 3.986004418e14
