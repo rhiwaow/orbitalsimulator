@@ -81,11 +81,17 @@ class ConservativeEncounterTests(unittest.TestCase):
         self.assertTrue(result[0].sampled_contact)
 
     def test_budget_exhaustion_is_not_silently_reported_as_clear(self):
-        first = orbit()
-        second = orbit(mean_anomaly_at_epoch_rad=1e-5)
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
         with self.assertRaises(RuntimeError):
             find_collision_candidate_intervals(
-                first, second, self.body, self.body, 0.0, 100.0,
+                first, second, self.body, self.body, 0.0, 300.0,
                 time_tolerance_s=1e-12, max_intervals=1,
             )
 
