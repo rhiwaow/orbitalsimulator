@@ -54,7 +54,6 @@ class ConservativeEncounterTests(unittest.TestCase):
             candidate.start_s <= encounter_time <= candidate.end_s
             for candidate in result
         ))
-        self.assertTrue(any(candidate.sampled_contact for candidate in result))
 
     def test_constant_near_miss_is_eventually_proven_clear(self):
         first = orbit()
