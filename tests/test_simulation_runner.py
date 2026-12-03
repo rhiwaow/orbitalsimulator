@@ -125,6 +125,49 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(second_batch["state_cache_misses"], 0)
         self.assertEqual(second_batch["state_cache_hits"], 4)
 
+    def test_shared_worker_cache_reuses_values_across_batches(self):
+        scenario, graph, body = self._scenario_and_graph()
+        config = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+            workers=2,
+            shared_cache_state_at=True,
+        )
+        from multiprocessing import Manager
+
+        def repeated_state_queries(first, second, *args, **kwargs):
+            first.state_at(123.0)
+            first.state_at(123.0)
+            second.state_at(456.0)
+            second.state_at(456.0)
+            return []
+
+        with Manager() as manager:
+            shared_cache = manager.dict()
+            shared_lock = manager.Lock()
+            _initialise_pair_worker(body, config, shared_cache, shared_lock)
+            try:
+                with patch(
+                    "orbitalsimulator.simulation.find_collision_candidate_intervals",
+                    side_effect=repeated_state_queries,
+                ):
+                    first_batch = _evaluate_pair_batch(((scenario.failures[0], scenario.failures[1]),))
+                    second_batch = _evaluate_pair_batch(((scenario.failures[0], scenario.failures[1]),))
+            finally:
+                _initialise_pair_worker(body, SimulationConfig())
+
+        self.assertEqual(first_batch["state_cache_misses"], 2)
+        self.assertEqual(first_batch["state_cache_hits"], 2)
+        self.assertEqual(second_batch["state_cache_misses"], 0)
+        self.assertEqual(second_batch["state_cache_hits"], 4)
+
+    def test_cache_modes_are_mutually_exclusive(self):
+        with self.assertRaises(ValueError):
+            SimulationConfig(cache_state_at=True, shared_cache_state_at=True)
+        with self.assertRaises(ValueError):
+            SimulationConfig(workers=1, shared_cache_state_at=True)
+
     def test_state_cache_can_be_enabled_with_multiple_processes(self):
         config = SimulationConfig(workers=2, cache_state_at=True)
         self.assertTrue(config.cache_state_at)
