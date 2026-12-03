@@ -2,7 +2,7 @@ import math
 import unittest
 
 from orbitalsimulator.collision import CollisionBody
-from orbitalsimulator.conservative import find_collision_candidate_intervals
+from orbitalsimulator.conservative import (\n    CollisionCandidateInterval,\n    find_collision_candidate_intervals,\n    refine_collision_candidate_intervals,\n)
 from orbitalsimulator.orbit import KeplerOrbit
 
 MU_EARTH = 3.986004418e14
@@ -79,6 +79,23 @@ class ConservativeEncounterTests(unittest.TestCase):
             find_collision_candidate_intervals(
                 first, second, self.body, self.body, 0.0, 100.0,
                 time_tolerance_s=1e-12, max_intervals=1,
+            )
+
+    def test_zero_width_inputs_consume_refinement_budget(self):
+        first = orbit()
+        intervals = (
+            CollisionCandidateInterval(0.0, 0.0, True, 0.0),
+            CollisionCandidateInterval(1.0, 1.0, True, 0.0),
+        )
+        with self.assertRaises(RuntimeError):
+            refine_collision_candidate_intervals(
+                first,
+                first,
+                self.body,
+                self.body,
+                intervals,
+                time_tolerance_s=1e-3,
+                max_intervals=1,
             )
 
     def test_invalid_inputs_are_rejected(self):
