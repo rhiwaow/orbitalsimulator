@@ -189,6 +189,9 @@ def _relative_acceleration_bound(
     relative_position: tuple[float, float, float],
     relative_velocity: tuple[float, float, float],
     half_width_s: float,
+    linear_minimum_m: float | None = None,
+    contact_distance_m: float | None = None,
+    numerical_margin_m: float = 0.0,
 ) -> float:
     """Bound relative acceleration over a midpoint-centred interval.
 
@@ -207,6 +210,31 @@ def _relative_acceleration_bound(
         return global_bound
 
     minimum_periapsis = min(first_periapsis, second_periapsis)
+
+    # Keep the inexpensive PR #10 bound as the first choice. If it already
+    # proves this interval clear, there is no reason to solve the implicit
+    # separation inequality at all.
+    initial_separation = (
+        _norm(relative_position)
+        + _norm(relative_velocity) * half_width_s
+        + 0.5 * global_bound * half_width_s * half_width_s
+    )
+    existing_bound = global_bound
+    if initial_separation < minimum_periapsis:
+        clearance = minimum_periapsis - initial_separation
+        existing_bound = min(
+            global_bound,
+            2.0 * first.mu_m3_s2 * initial_separation / (clearance ** 3),
+        )
+        if (
+            linear_minimum_m is not None
+            and contact_distance_m is not None
+            and linear_minimum_m
+            - 0.5 * existing_bound * half_width_s * half_width_s
+            > contact_distance_m + numerical_margin_m
+        ):
+            return existing_bound
+
     separation_bound = _implicit_relative_separation_bound(
         first.mu_m3_s2,
         minimum_periapsis,
@@ -215,22 +243,22 @@ def _relative_acceleration_bound(
         half_width_s,
     )
     if separation_bound is None:
-        return global_bound
+        return existing_bound
     if separation_bound == 0.0:
         return 0.0
 
     clearance = minimum_periapsis - separation_bound
     if clearance <= 0.0:
-        return global_bound
+        return existing_bound
     try:
         local_bound = (
             2.0 * first.mu_m3_s2 * separation_bound / (clearance ** 3)
         )
     except (OverflowError, ZeroDivisionError):
-        return global_bound
+        return existing_bound
     if not math.isfinite(local_bound) or local_bound < 0.0:
-        return global_bound
-    return min(global_bound, local_bound)
+        return existing_bound
+    return min(existing_bound, local_bound)
 
 
 def find_collision_candidate_intervals(
@@ -290,12 +318,18 @@ def find_collision_candidate_intervals(
             first, second, midpoint_s
         )
         half_width_s = (upper_s - lower_s) / 2.0
-        acceleration_bound = _relative_acceleration_bound(
-            first, second, relative_position, relative_velocity, half_width_s
-        )
-
         linear_minimum = _linear_segment_minimum(
             relative_position, relative_velocity, half_width_s
+        )
+        acceleration_bound = _relative_acceleration_bound(
+            first,
+            second,
+            relative_position,
+            relative_velocity,
+            half_width_s,
+            linear_minimum,
+            contact_distance,
+            numerical_margin_m,
         )
         curvature_allowance = (
             0.5 * acceleration_bound * half_width_s * half_width_s
@@ -383,11 +417,18 @@ def refine_collision_candidate_intervals(
             first, second, midpoint_s
         )
         half_width_s = (upper_s - lower_s) / 2.0
-        acceleration_bound = _relative_acceleration_bound(
-            first, second, relative_position, relative_velocity, half_width_s
-        )
         linear_minimum = _linear_segment_minimum(
             relative_position, relative_velocity, half_width_s
+        )
+        acceleration_bound = _relative_acceleration_bound(
+            first,
+            second,
+            relative_position,
+            relative_velocity,
+            half_width_s,
+            linear_minimum,
+            contact_distance,
+            numerical_margin_m,
         )
         curvature_allowance = (
             0.5 * acceleration_bound * half_width_s * half_width_s
