@@ -10,6 +10,8 @@ from orbitalsimulator.simulation import (
     SimulationConfig,
     SimulationProgress,
     run_scenario_screening,
+    _evaluate_pair_batch,
+    _initialise_pair_worker,
 )
 
 
@@ -89,6 +91,39 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(metrics.state_propagation_calls, 4)
         self.assertEqual(metrics.state_cache_hits, 2)
         self.assertEqual(metrics.state_cache_misses, 2)
+
+    def test_worker_cache_persists_across_pair_batches(self):
+        scenario, graph, body = self._scenario_and_graph()
+        config = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+            workers=2,
+            cache_state_at=True,
+        )
+
+        def repeated_state_queries(first, second, *args, **kwargs):
+            first.state_at(123.0)
+            first.state_at(123.0)
+            second.state_at(456.0)
+            second.state_at(456.0)
+            return []
+
+        _initialise_pair_worker(body, config)
+        try:
+            with patch(
+                "orbitalsimulator.simulation.find_collision_candidate_intervals",
+                side_effect=repeated_state_queries,
+            ):
+                first_batch = _evaluate_pair_batch(((scenario.failures[0], scenario.failures[1]),))
+                second_batch = _evaluate_pair_batch(((scenario.failures[0], scenario.failures[1]),))
+        finally:
+            _initialise_pair_worker(body, SimulationConfig())
+
+        self.assertEqual(first_batch["state_cache_misses"], 2)
+        self.assertEqual(first_batch["state_cache_hits"], 2)
+        self.assertEqual(second_batch["state_cache_misses"], 0)
+        self.assertEqual(second_batch["state_cache_hits"], 4)
 
     def test_state_cache_can_be_enabled_with_multiple_processes(self):
         config = SimulationConfig(workers=2, cache_state_at=True)
