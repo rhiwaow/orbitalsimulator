@@ -97,7 +97,7 @@ From the repository root:
 
 ## First-contact resolution
 
-\`find_first_contact\` first screens the requested interval using the
+`find_first_contact` first screens the requested interval using the
 conservative candidate detector. It then recursively refines the retained
 candidate intervals using a finer time tolerance (one sixteenth of the
 screening tolerance by default). The refinement operation has a shared
