@@ -97,14 +97,16 @@ def _implicit_relative_separation_bound(
     if not math.isfinite(position_norm) or not math.isfinite(velocity_norm):
         return None
 
+    # Identical midpoint position and velocity imply identical Kepler
+    # trajectories for equal-mu orbits, so their relative acceleration is 0.
+    if position_norm == 0.0 and velocity_norm == 0.0:
+        return 0.0
+
     # Round the initial straight-line estimate outward before solving.
     initial_separation = position_norm + velocity_norm * half_width_s
     if not math.isfinite(initial_separation):
         return None
     initial_separation = math.nextafter(initial_separation, math.inf)
-
-    if initial_separation == 0.0:
-        return 0.0
     if initial_separation >= minimum_periapsis_m:
         return None
     if half_width_s == 0.0:
