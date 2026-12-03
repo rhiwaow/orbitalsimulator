@@ -94,3 +94,25 @@ closest-approach result.
 From the repository root:
 
     PYTHONPATH=src python -m unittest discover -s tests -v
+
+## First-contact resolution
+
+\`find_first_contact\` builds on the conservative candidate intervals and
+examines them in chronological order. If a candidate contains a sampled
+position inside the pair collision envelope, it returns a time bracket from
+that candidate's start to the earliest inside sample. The bracket is no wider
+than the configured candidate time tolerance. If contact is already present
+at the requested start, the bracket is the single instant at the start time.
+
+The result deliberately distinguishes an **observed contact bracket** from
+an **earliest unresolved interval**. A candidate interval before the observed
+contact that has no inside sample may still contain an unsampled tangency or a
+short contact. Such an interval is not silently treated as clear. Therefore
+the observed bracket is not claimed to be the globally earliest contact when
+an earlier unresolved interval exists. The full candidate interval list is
+retained in the result so callers can continue refining it.
+
+If conservative screening returns no candidates, the result reports no
+possible contact under the screening bound (subject to the floating-point
+qualification above). A future refinement can recursively resolve earlier
+uncertain intervals and isolate contact boundaries more tightly.
