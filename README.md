@@ -63,15 +63,23 @@ screening path. For each interval it evaluates the relative state at the
 midpoint and compares the straight-line relative trajectory against a bound
 on the curvature of the true relative trajectory.
 
-For an elliptic Kepler orbit, the acceleration magnitude is bounded by
+For each elliptic Kepler orbit, the acceleration magnitude is bounded by
 mu / (a * (1 - e))^2, because the orbital radius cannot fall below
-periapsis. The relative acceleration is therefore bounded by the sum of the
-two individual bounds. Over a half-interval of duration h, the maximum
-position deviation from the midpoint tangent line is bounded by
-0.5 * A_max * h^2. The implementation subtracts this allowance from the
-minimum separation of the tangent-line segment. If the resulting lower
-bound is greater than the pair contact distance (plus a numerical margin),
-the interval is proven clear under the stated model and can be discarded.
+periapsis. The sum of the two individual bounds provides a global upper
+bound on relative acceleration. When both orbits use the same gravitational
+parameter and can be shown to remain sufficiently close throughout an
+interval, the implementation derives a tighter interval-local bound from
+the gravity-field Jacobian (whose operator norm is at most 2 * mu / r^3).
+It uses the smaller of the two bounds; if equal gravitational parameters or
+sufficient radial clearance cannot be established, it falls back to the
+global bound.
+
+Over a half-interval of duration h, the maximum position deviation from the
+midpoint tangent line is bounded by 0.5 * A_max * h^2. The implementation
+subtracts this allowance from the minimum separation of the tangent-line
+segment. If the resulting lower bound is greater than the pair contact
+distance (plus a numerical margin), the interval is proven clear under the
+stated model and can be discarded.
 
 Intervals that cannot be proven clear are bisected. At the requested time
 tolerance they are returned as candidate intervals, not automatically

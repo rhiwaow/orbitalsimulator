@@ -4,6 +4,9 @@ import unittest
 from orbitalsimulator.collision import CollisionBody
 from orbitalsimulator.conservative import (
     CollisionCandidateInterval,
+    _norm,
+    _relative_acceleration_bound,
+    _relative_state,
     find_collision_candidate_intervals,
     refine_collision_candidate_intervals,
 )
@@ -113,6 +116,58 @@ class ConservativeEncounterTests(unittest.TestCase):
                 find_collision_candidate_intervals(
                     first, first, self.body, self.body, 0.0, 1.0, **kwargs
                 )
+
+    def test_nearby_equal_mu_orbits_get_a_tighter_valid_bound(self):
+        first = orbit()
+        second = orbit(mean_anomaly_at_epoch_rad=1e-4)
+        midpoint_s = 10.0
+        half_width_s = 50.0
+        relative_position, relative_velocity = _relative_state(
+            first, second, midpoint_s
+        )
+        bound = _relative_acceleration_bound(
+            first, second, relative_position, relative_velocity, half_width_s
+        )
+
+        periapsis = RADIUS_M
+        global_bound = 2.0 * MU_EARTH / (periapsis * periapsis)
+        self.assertLess(bound, global_bound)
+
+        # Check the proposed interval-wide bound against the actual relative
+        # gravitational acceleration at a dense set of points in the interval.
+        for index in range(101):
+            time_s = midpoint_s - half_width_s + index * half_width_s / 50.0
+            state_a = first.state_at(time_s)
+            state_b = second.state_at(time_s)
+
+            def acceleration(position):
+                radius = _norm(position)
+                return tuple(
+                    -MU_EARTH * component / radius**3
+                    for component in position
+                )
+
+            accel_a = acceleration(state_a.position_m)
+            accel_b = acceleration(state_b.position_m)
+            relative_acceleration = _norm(tuple(
+                a - b for a, b in zip(accel_a, accel_b)
+            ))
+            self.assertLessEqual(relative_acceleration, bound * (1.0 + 1e-12))
+
+    def test_different_mu_uses_original_global_bound(self):
+        first = orbit()
+        second = orbit(mu_m3_s2=MU_EARTH * 1.0001)
+        relative_position, relative_velocity = _relative_state(
+            first, second, 0.0
+        )
+        bound = _relative_acceleration_bound(
+            first, second, relative_position, relative_velocity, 1.0
+        )
+        expected = (
+            first.mu_m3_s2 / RADIUS_M**2
+            + second.mu_m3_s2 / RADIUS_M**2
+        )
+        self.assertEqual(bound, expected)
 
 
 if __name__ == "__main__":
