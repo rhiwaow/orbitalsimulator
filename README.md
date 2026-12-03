@@ -237,6 +237,8 @@ Use `--workers 5` to evaluate pairs in five separate worker processes (the defau
 
 For an exact `state_at` cache experiment, add `--cache-state-at --horizon-days 0.5`. The cache key is `(satellite_id, exact_elapsed_time)`. Each worker process owns an independent cache that persists across its assigned pair batches. To compare against one process-shared cache, use `--shared-cache-state-at` instead (the two modes are mutually exclusive). The shared mode uses a manager-backed dictionary and a process-shared lock; lookup, propagation on a miss, and insertion are serialized to prevent duplicate computation. This is intentionally a synchronization-heavy comparison, not an assumed performance improvement. Cache hits and misses are aggregated in the report. Worker RSS does not include the separate manager process.
 
+For a thread-pool comparison with one in-process cache shared by all workers, use `--thread-cache-state-at` instead. This selects `ThreadPoolExecutor` rather than worker processes and shares an ordinary dictionary. Per-key in-flight futures prevent duplicate propagation for simultaneous requests without holding the cache lock while orbit propagation runs. The reported `peak_rss_mb` includes the shared cache because threads live in the parent process; `peak_worker_rss_mb` is zero because threads do not have separate process RSS. Python's GIL may limit speedup if orbit propagation is CPU-bound Python code, so this mode is an experiment rather than an assumed improvement.
+
 Progress is emitted periodically to stderr (every 1,000 pairs or 5 seconds
 by default; configure with `--progress-interval-pairs` and
 `--progress-interval-seconds`). Sampled benchmark runs continue
