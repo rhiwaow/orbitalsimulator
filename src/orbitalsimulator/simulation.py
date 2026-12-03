@@ -34,6 +34,7 @@ class SimulationConfig:
     start_s: float = 0.0
     workers: int = 1
     worker_batch_size: int = 8
+    cache_state_at: bool = False
 
     def __post_init__(self) -> None:
         finite = (self.start_s, self.horizon_s, self.screening_tolerance_s,
@@ -50,6 +51,8 @@ class SimulationConfig:
             raise ValueError("margin must be non-negative and interval budget positive")
         if self.workers < 1 or self.worker_batch_size < 1:
             raise ValueError("workers and worker_batch_size must be positive")
+        if self.cache_state_at and self.workers != 1:
+            raise ValueError("state_at caching currently requires workers=1")
         if self.max_pairs is not None and self.max_pairs < 0:
             raise ValueError("max_pairs must be non-negative")
         if self.time_budget_s is not None and (
@@ -78,6 +81,8 @@ class SimulationProgress:
     unresolved_pairs: int
     interval_budget_exhaustions: int
     state_propagation_calls: int
+    state_cache_hits: int
+    state_cache_misses: int
     elapsed_seconds: float
 
     @property
@@ -104,6 +109,8 @@ class SimulationMetrics:
     unresolved_pairs: int
     interval_budget_exhaustions: int
     state_propagation_calls: int
+    state_cache_hits: int
+    state_cache_misses: int
     elapsed_seconds: float
     peak_rss_mb: float
     completed: bool
@@ -263,7 +270,7 @@ def _run_parallel_pair_stream(
             totals["coarse_pairs"], totals["coarse_intervals"],
             totals["refined_pairs"], totals["refined_intervals"],
             totals["sampled_contacts"], totals["unresolved"],
-            totals["budget_errors"], totals["state_calls"], now - start,
+            totals["budget_errors"], totals["state_calls"], 0, 0, now - start,
         ))
         last_progress_pairs = totals["processed"]
         last_progress_time = now
@@ -310,7 +317,7 @@ def _run_parallel_pair_stream(
         totals["coarse_pairs"], totals["coarse_intervals"],
         totals["refined_pairs"], totals["refined_intervals"],
         totals["sampled_contacts"], totals["unresolved"],
-        totals["budget_errors"], totals["state_calls"], elapsed,
+        totals["budget_errors"], totals["state_calls"], 0, 0, elapsed,
         _peak_rss_mb(), exhausted_stream and totals["processed"] == theoretical_pairs,
         sampled_run, pair_category, config.start_s, config.end_s,
     )
@@ -337,13 +344,27 @@ def _run_pair_stream(
 
     processed = clear = coarse_pairs = coarse_intervals = 0
     refined_pairs = refined_intervals = sampled_contacts = unresolved = budget_errors = 0
-    state_calls = 0
+    state_calls = state_cache_hits = state_cache_misses = 0
     original_state_at = KeplerOrbit.state_at
+    satellite_ids_by_orbit = {
+        id(satellite.orbit): satellite.satellite_id
+        for satellite in scenario.failures
+    }
+    state_cache = {}
 
     def counted_state_at(orbit: KeplerOrbit, elapsed_s: float):
-        nonlocal state_calls
+        nonlocal state_calls, state_cache_hits, state_cache_misses
         state_calls += 1
-        return original_state_at(orbit, elapsed_s)
+        if not config.cache_state_at:
+            return original_state_at(orbit, elapsed_s)
+        key = (satellite_ids_by_orbit[id(orbit)], elapsed_s)
+        if key in state_cache:
+            state_cache_hits += 1
+            return state_cache[key]
+        state_cache_misses += 1
+        state = original_state_at(orbit, elapsed_s)
+        state_cache[key] = state
+        return state
 
     start = time.perf_counter()
     deadline = None if config.time_budget_s is None else start+config.time_budget_s
@@ -368,7 +389,7 @@ def _run_pair_stream(
         progress_callback(SimulationProgress(
             processed, theoretical_pairs, clear, coarse_pairs, coarse_intervals,
             refined_pairs, refined_intervals, sampled_contacts, unresolved,
-            budget_errors, state_calls, elapsed,
+            budget_errors, state_calls, state_cache_hits, state_cache_misses, elapsed,
         ))
         last_progress_pair = processed
         last_progress_time = now
@@ -439,7 +460,8 @@ def _run_pair_stream(
         scenario.name, scenario.failed_count, graph.retained_cross_plane_pairs,
         theoretical_pairs, processed, clear, coarse_pairs, coarse_intervals,
         refined_pairs, refined_intervals, sampled_contacts, unresolved,
-        budget_errors, state_calls, elapsed, _peak_rss_mb(),
+        budget_errors, state_calls, state_cache_hits, state_cache_misses,
+        elapsed, _peak_rss_mb(),
         exhausted_stream and processed == theoretical_pairs, sampled_run, pair_category,
         config.start_s, config.end_s,
     )
