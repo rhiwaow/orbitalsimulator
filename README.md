@@ -195,7 +195,7 @@ Run from the repository root:
 PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 1000
 ```
 
-The default takes a uniform reservoir sample of 1,000 candidate satellite pairs per scenario. Use `--sample-pairs 0` to process every graph-filtered pair. Other useful options include:
+The default takes a uniform reservoir sample of 1,000 same-plane pairs and 1,000 cross-plane pairs per scenario, so the more concentrated batch interactions are not hidden by the larger cross-plane population. Use `--sample-pairs 0` to process every graph-filtered pair. Other useful options include:
 
 - `--geometry deployed|stowed|both`
 - `--horizon-days 7`
