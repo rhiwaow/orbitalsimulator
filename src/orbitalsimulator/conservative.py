@@ -119,7 +119,7 @@ def _implicit_relative_separation_bound(
         / (minimum_periapsis_m ** 3)
     )
     if not math.isfinite(alpha) or alpha <= 0.0:
-        return None if not math.isfinite(alpha) else initial_separation
+        return None
     x0 = math.nextafter(x0, 1.0)
     if x0 >= 1.0:
         return None
@@ -148,7 +148,7 @@ def _implicit_relative_separation_bound(
     if derivative(critical_upper) >= 0.0:
         return None
 
-    for _ in range(64):
+    for _ in range(32):
         midpoint = (critical_lower + critical_upper) / 2.0
         if derivative(midpoint) > 0.0:
             critical_lower = midpoint
