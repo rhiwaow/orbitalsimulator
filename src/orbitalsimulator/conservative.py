@@ -170,3 +170,107 @@ def find_collision_candidate_intervals(
         inspect(start_s, end_s)
 
     return tuple(candidates)
+
+
+
+def refine_collision_candidate_intervals(
+    first: KeplerOrbit,
+    second: KeplerOrbit,
+    first_body: CollisionBody,
+    second_body: CollisionBody,
+    intervals: tuple[CollisionCandidateInterval, ...],
+    time_tolerance_s: float,
+    numerical_margin_m: float = 1e-6,
+    max_intervals: int = 1_000_000,
+) -> tuple[CollisionCandidateInterval, ...]:
+    """Refine existing candidate intervals using one shared work budget.
+
+    Each supplied interval is recursively screened at the finer time
+    tolerance. Intervals whose lower separation bound is sufficient are
+    discarded; the remaining leaves are returned chronologically. The
+    max_intervals limit applies to the complete refinement operation, not
+    separately to each input interval.
+    """
+    if not math.isfinite(time_tolerance_s) or time_tolerance_s <= 0.0:
+        raise ValueError("time_tolerance_s must be finite and positive")
+    if not math.isfinite(numerical_margin_m) or numerical_margin_m < 0.0:
+        raise ValueError("numerical_margin_m must be finite and non-negative")
+    if max_intervals < 1:
+        raise ValueError("max_intervals must be positive")
+
+    contact_distance = collision_distance(first_body, second_body)
+    acceleration_bound = _relative_acceleration_bound(first, second)
+    refined: list[CollisionCandidateInterval] = []
+    visited = 0
+
+    def inspect(lower_s: float, upper_s: float) -> None:
+        nonlocal visited
+        visited += 1
+        if visited > max_intervals:
+            raise RuntimeError(
+                "maximum refinement interval budget exhausted; "
+                "result is incomplete"
+            )
+
+        midpoint_s = (lower_s + upper_s) / 2.0
+        relative_position, relative_velocity = _relative_state(
+            first, second, midpoint_s
+        )
+        half_width_s = (upper_s - lower_s) / 2.0
+        linear_minimum = _linear_segment_minimum(
+            relative_position, relative_velocity, half_width_s
+        )
+        curvature_allowance = (
+            0.5 * acceleration_bound * half_width_s * half_width_s
+        )
+        separation_lower_bound = linear_minimum - curvature_allowance
+
+        if separation_lower_bound > contact_distance + numerical_margin_m:
+            return
+
+        sampled_distances = [
+            _norm(_relative_state(first, second, sample_s)[0])
+            for sample_s in (lower_s, midpoint_s, upper_s)
+        ]
+        sampled_contact = min(sampled_distances) <= contact_distance
+
+        if upper_s - lower_s <= time_tolerance_s or midpoint_s in (
+            lower_s, upper_s
+        ):
+            refined.append(
+                CollisionCandidateInterval(
+                    start_s=lower_s,
+                    end_s=upper_s,
+                    sampled_contact=sampled_contact,
+                    minimum_sampled_separation_m=min(sampled_distances),
+                )
+            )
+            return
+
+        inspect(lower_s, midpoint_s)
+        inspect(midpoint_s, upper_s)
+
+    previous_end = -math.inf
+    for interval in intervals:
+        if (
+            not math.isfinite(interval.start_s)
+            or not math.isfinite(interval.end_s)
+            or interval.end_s < interval.start_s
+            or interval.start_s < previous_end
+        ):
+            raise ValueError("candidate intervals must be finite and ordered")
+        previous_end = interval.end_s
+        if interval.start_s == interval.end_s:
+            separation = _norm(
+                _relative_state(first, second, interval.start_s)[0]
+            )
+            if separation <= contact_distance:
+                refined.append(
+                    CollisionCandidateInterval(
+                        interval.start_s, interval.end_s, True, separation
+                    )
+                )
+        else:
+            inspect(interval.start_s, interval.end_s)
+
+    return tuple(refined)

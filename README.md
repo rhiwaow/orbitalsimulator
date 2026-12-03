@@ -97,22 +97,28 @@ From the repository root:
 
 ## First-contact resolution
 
-\`find_first_contact\` builds on the conservative candidate intervals and
-examines them in chronological order. If a candidate contains a sampled
-position inside the pair collision envelope, it returns a time bracket from
-that candidate's start to the earliest inside sample. The bracket is no wider
-than the configured candidate time tolerance. If contact is already present
-at the requested start, the bracket is the single instant at the start time.
+`find_first_contact` first screens the requested interval using the
+conservative candidate detector. It then recursively refines the retained
+candidate intervals using a finer time tolerance (one sixteenth of the
+screening tolerance by default). The refinement operation has a shared
+interval-work budget, and raises rather than returning an incomplete result
+if that budget is exhausted.
 
-The result deliberately distinguishes an **observed contact bracket** from
-an **earliest unresolved interval**. A candidate interval before the observed
-contact that has no inside sample may still contain an unsampled tangency or a
-short contact. Such an interval is not silently treated as clear. Therefore
-the observed bracket is not claimed to be the globally earliest contact when
-an earlier unresolved interval exists. The full candidate interval list is
-retained in the result so callers can continue refining it.
+Refined candidates are examined chronologically. If a candidate contains a
+sampled position inside the pair collision envelope, the function returns a
+bracket from that candidate's start to the earliest sampled inside point.
+This bracket is no wider than the refinement tolerance. If contact is already
+present at the requested start, the function returns the zero-width bracket
+at that instant without subdividing the interval.
 
-If conservative screening returns no candidates, the result reports no
-possible contact under the screening bound (subject to the floating-point
-qualification above). A future refinement can recursively resolve earlier
-uncertain intervals and isolate contact boundaries more tightly.
+The result also includes **all unresolved candidate intervals before the
+observed contact bracket**. Such an interval may contain an unsampled
+tangency or a short contact. The observed bracket can therefore be called
+globally earliest only when the unresolved-interval list is empty. If no
+sampled contact is found, all remaining candidates are reported as
+unresolved; they are not treated as proof of no contact.
+
+If conservative screening and refinement return no candidates, the result
+reports no possible contact under the screening bound (subject to the
+floating-point qualification above). The interval budget applies separately
+to initial screening and to the refinement pass.

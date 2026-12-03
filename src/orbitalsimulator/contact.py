@@ -1,14 +1,13 @@
 """Resolve conservative collision candidates into first-contact bounds.
 
-A returned bracket encloses an observed contact time, or is a zero-width
-interval at a sampled time already inside the collision envelope. Candidate
-intervals preceding that bracket but lacking sampled contact remain explicitly
-unresolved: they may contain an unsampled tangency or short contact.
+Earlier candidate intervals are refined before a contact is called globally
+earliest. Any interval that remains unresolved is reported explicitly.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 from orbitalsimulator.collision import CollisionBody, collision_distance
 from orbitalsimulator.conservative import (
@@ -16,23 +15,24 @@ from orbitalsimulator.conservative import (
     _norm,
     _relative_state,
     find_collision_candidate_intervals,
+    refine_collision_candidate_intervals,
 )
 from orbitalsimulator.orbit import KeplerOrbit
 
 
 @dataclass(frozen=True, slots=True)
 class ContactSearchResult:
-    """Outcome of conservative screening and sampled contact resolution.
+    """Outcome of conservative screening and first-contact refinement.
 
-    first_observed_contact_bracket_s encloses the earliest sampled time known
-    to be inside the envelope. It is not necessarily the globally earliest
-    contact if an earlier unresolved candidate interval exists.
+    first_observed_contact_bracket_s encloses a sampled contact. It can be
+    called globally earliest only when unresolved_intervals is empty.
     """
 
     first_observed_contact_bracket_s: tuple[float, float] | None
     earliest_unresolved_interval: CollisionCandidateInterval | None
     candidate_intervals: tuple[CollisionCandidateInterval, ...]
     proven_no_contact: bool
+    unresolved_intervals: tuple[CollisionCandidateInterval, ...]
 
 
 def find_first_contact(
@@ -43,26 +43,63 @@ def find_first_contact(
     start_s: float,
     end_s: float,
     time_tolerance_s: float = 1e-3,
+    refinement_time_tolerance_s: float | None = None,
     numerical_margin_m: float = 1e-6,
     max_intervals: int = 1_000_000,
 ) -> ContactSearchResult:
-    """Find a time-tolerance bracket for first observed envelope contact.
+    """Find a conservative first-contact bracket.
 
-    Conservative interval screening first excludes intervals whose separation
-    lower bound is above the pair contact distance. Remaining intervals are
-    examined chronologically. If a candidate starts inside the envelope,
-    contact is immediate. Otherwise, its earliest sampled inside point gives
-    a bracket from the candidate's start to that sample.
+    Initial screening produces coarse candidate intervals. Those intervals
+    are then recursively screened at refinement_time_tolerance_s (default:
+    one sixteenth of time_tolerance_s), with one shared interval-work budget
+    for the refinement pass.
 
-    A candidate interval before the first observed contact that contains no
-    inside sample is reported as unresolved. This matters for tangencies and
-    contacts shorter than the sampling spacing: absence of an inside sample
-    is not proof of no contact.
+    Refined candidates are examined chronologically. A candidate containing
+    a sampled point inside the pair envelope gives a bracket from the
+    candidate start to its earliest sampled inside point. Earlier candidates
+    that remain possible contacts are retained in unresolved_intervals.
+    Consequently, the observed bracket is globally earliest only when that
+    tuple is empty.
 
-    If no candidate intervals remain, no contact is possible under the
-    screening bound (subject to its documented floating-point qualification).
+    Tangencies and contacts shorter than the final sampling spacing may
+    remain unresolved. They are never treated as proof of no contact.
+    max_intervals applies independently to initial screening and refinement.
     """
-    candidates = find_collision_candidate_intervals(
+    values = (start_s, end_s, time_tolerance_s, numerical_margin_m)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("time bounds, tolerance and margin must be finite")
+    if end_s < start_s:
+        raise ValueError("end_s must be greater than or equal to start_s")
+    if time_tolerance_s <= 0.0:
+        raise ValueError("time_tolerance_s must be positive")
+    if numerical_margin_m < 0.0:
+        raise ValueError("numerical_margin_m must be non-negative")
+    if max_intervals < 1:
+        raise ValueError("max_intervals must be positive")
+
+    if refinement_time_tolerance_s is None:
+        refinement_time_tolerance_s = time_tolerance_s / 16.0
+    if (
+        not math.isfinite(refinement_time_tolerance_s)
+        or refinement_time_tolerance_s <= 0.0
+    ):
+        raise ValueError("refinement_time_tolerance_s must be finite and positive")
+    if refinement_time_tolerance_s > time_tolerance_s:
+        raise ValueError(
+            "refinement_time_tolerance_s must not exceed time_tolerance_s"
+        )
+
+    threshold = collision_distance(first_body, second_body)
+    start_separation = _norm(_relative_state(first, second, start_s)[0])
+    if start_separation <= threshold:
+        immediate = CollisionCandidateInterval(
+            start_s, start_s, True, start_separation
+        )
+        return ContactSearchResult(
+            (start_s, start_s), None, (immediate,), False, ()
+        )
+
+    coarse_candidates = find_collision_candidate_intervals(
         first,
         second,
         first_body,
@@ -73,12 +110,24 @@ def find_first_contact(
         numerical_margin_m=numerical_margin_m,
         max_intervals=max_intervals,
     )
-    if not candidates:
-        return ContactSearchResult(None, None, (), True)
+    if not coarse_candidates:
+        return ContactSearchResult(None, None, (), True, ())
 
-    threshold = collision_distance(first_body, second_body)
+    candidates = refine_collision_candidate_intervals(
+        first,
+        second,
+        first_body,
+        second_body,
+        coarse_candidates,
+        time_tolerance_s=refinement_time_tolerance_s,
+        numerical_margin_m=numerical_margin_m,
+        max_intervals=max_intervals,
+    )
+    if not candidates:
+        return ContactSearchResult(None, None, (), True, ())
+
+    unresolved: list[CollisionCandidateInterval] = []
     first_bracket: tuple[float, float] | None = None
-    earliest_unresolved: CollisionCandidateInterval | None = None
 
     for candidate in candidates:
         midpoint_s = (candidate.start_s + candidate.end_s) / 2.0
@@ -91,21 +140,18 @@ def find_first_contact(
 
         if inside_times:
             first_inside_s = min(inside_times)
-            if first_inside_s == candidate.start_s:
-                first_bracket = (candidate.start_s, candidate.start_s)
-            else:
-                # The candidate's start is outside whenever the earliest
-                # inside sample is later. The whole bracket is no wider than
-                # the configured candidate interval tolerance.
-                first_bracket = (candidate.start_s, first_inside_s)
+            first_bracket = (candidate.start_s, first_inside_s)
             break
 
-        if earliest_unresolved is None:
-            earliest_unresolved = candidate
+        unresolved.append(candidate)
 
+    unresolved_intervals = tuple(unresolved)
     return ContactSearchResult(
         first_observed_contact_bracket_s=first_bracket,
-        earliest_unresolved_interval=earliest_unresolved,
+        earliest_unresolved_interval=(
+            unresolved_intervals[0] if unresolved_intervals else None
+        ),
         candidate_intervals=candidates,
-        proven_no_contact=False,
+        proven_no_contact=not candidates,
+        unresolved_intervals=unresolved_intervals,
     )

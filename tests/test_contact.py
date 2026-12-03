@@ -65,6 +65,15 @@ class FirstContactTests(unittest.TestCase):
         )
         self.assertIsNotNone(result.first_observed_contact_bracket_s)
         lower, upper = result.first_observed_contact_bracket_s
+        self.assertFalse(result.proven_no_contact)
+        self.assertEqual(
+            result.earliest_unresolved_interval,
+            result.unresolved_intervals[0] if result.unresolved_intervals else None,
+        )
+        self.assertTrue(all(
+            interval.end_s <= lower
+            for interval in result.unresolved_intervals
+        ))
         expected_entry = encounter_time - math.asin(
             math.sqrt(2.0) / RADIUS_M
         ) / reference.mean_motion_rad_s
@@ -95,6 +104,7 @@ class FirstContactTests(unittest.TestCase):
             time_tolerance_s=1e-3,
         )
         self.assertTrue(result.proven_no_contact)
+        self.assertEqual(result.unresolved_intervals, ())
 
     def test_invalid_interval_is_rejected(self):
         first = orbit()
