@@ -208,3 +208,35 @@ The default takes a uniform reservoir sample of 1,000 same-plane pairs and 1,000
 The JSON report includes plane-pair and satellite-pair counts, work completed, candidate and unresolved pairs, interval-budget exhaustion, propagation-call count, elapsed time, and process peak resident memory.
 
 A sampled run is an estimate, not a complete simulation. Even a complete run only establishes the result of the configured conservative screening and refinement stages. Remaining candidate intervals are unresolved rather than declared collisions. This prototype does not yet classify collision significance by relative energy, establish a global earliest contact across all pairs, generate debris, or model perturbations such as J2 and atmospheric drag.
+
+
+## Local simulation runner
+
+Run an exhaustive seven-day screening with live progress:
+
+```bash
+PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 0 --progress
+```
+
+The runner writes its machine-readable JSON report to stdout. Use `--output run.json`
+to save the same report to a file while retaining progress on stderr. The report
+records the constellation and failure-scenario seeds, shell/model parameters,
+collision geometry, simulation settings, and checked time interval so that a
+run can be reconstructed.
+
+The checked interval is a closed interval measured from the orbital epoch.
+`--start-days` selects its start and `--horizon-days` its duration. For example,
+to check days 3 through 4:
+
+```bash
+PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 0 --progress \
+    --start-days 3 --horizon-days 1 --output day-3-to-4.json
+```
+
+Progress is emitted periodically to stderr (every 1,000 pairs by default;
+configure with `--progress-interval-pairs`). Sampled benchmark runs continue
+to report their results at completion; live progress is intended for exhaustive
+runs. The current runner does not yet persist resumable checkpoints or stop at
+a detected contact. A sampled contact is a sampled point inside the geometric
+envelope, not a fully resolved first-contact event; remaining candidate
+intervals are reported as unresolved.
