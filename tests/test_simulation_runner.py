@@ -70,6 +70,12 @@ class SimulationRunnerTests(unittest.TestCase):
                 progress_callback=lambda progress: None,
                 progress_interval_pairs=0,
             )
+        with self.assertRaises(ValueError):
+            run_scenario_screening(
+                scenario, graph, body,
+                progress_callback=lambda progress: None,
+                progress_interval_seconds=0.0,
+            )
 
 
 if __name__ == "__main__":
