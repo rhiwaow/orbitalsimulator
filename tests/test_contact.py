@@ -113,8 +113,6 @@ class FirstContactTests(unittest.TestCase):
                 first, first, self.body, self.body, 2.0, 1.0
             )
 
-
-
     def test_earlier_tangency_remains_unresolved_before_later_contact(self):
         # Synthetic large envelopes make the first local minimum a tangency,
         # while a later part of the same relative trajectory enters the
@@ -166,6 +164,7 @@ class FirstContactTests(unittest.TestCase):
         ))
         self.assertIsNotNone(result.earliest_unresolved_interval)
         self.assertFalse(result.proven_no_contact)
+
 
 if __name__ == "__main__":
     unittest.main()
