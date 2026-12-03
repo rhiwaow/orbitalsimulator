@@ -140,6 +140,8 @@ def _run_pair_stream(
         nonlocal last_progress_pair
         if progress_callback is None:
             return
+        if force and processed == last_progress_pair and processed != 0:
+            return
         if not force and processed - last_progress_pair < progress_interval_pairs:
             return
         elapsed = time.perf_counter() - start
