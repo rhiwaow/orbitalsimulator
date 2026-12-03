@@ -261,6 +261,14 @@ def refine_collision_candidate_intervals(
             raise ValueError("candidate intervals must be finite and ordered")
         previous_end = interval.end_s
         if interval.start_s == interval.end_s:
+            # Degenerate input intervals still consume work and must count
+            # against the same refinement budget as recursively inspected ones.
+            visited += 1
+            if visited > max_intervals:
+                raise RuntimeError(
+                    "maximum refinement interval budget exhausted; "
+                    "result is incomplete"
+                )
             separation = _norm(
                 _relative_state(first, second, interval.start_s)[0]
             )
