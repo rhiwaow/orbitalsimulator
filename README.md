@@ -233,6 +233,8 @@ PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 0 --progress 
     --start-days 3 --horizon-days 1 --output day-3-to-4.json
 ```
 
+Use `--workers 5` to evaluate pairs in five separate worker processes (the default is one process). `--worker-batch-size 8` controls how many pairs are sent in each task. The pair stream remains lazy and only a bounded number of batches are in flight. Progress and aggregate counters are collected by the parent process. The reported `peak_rss_mb` is the parent process RSS; it does not include worker memory.
+
 Progress is emitted periodically to stderr (every 1,000 pairs or 5 seconds
 by default; configure with `--progress-interval-pairs` and
 `--progress-interval-seconds`). Sampled benchmark runs continue
