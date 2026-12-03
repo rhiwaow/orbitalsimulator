@@ -250,6 +250,8 @@ def _run_parallel_pair_stream(
         nonlocal last_progress_pairs, last_progress_time
         if progress_callback is None or totals["processed"] == 0:
             return
+        if force and totals["processed"] == last_progress_pairs:
+            return
         now = time.perf_counter()
         if not force and (
             totals["processed"] - last_progress_pairs < progress_interval_pairs
@@ -285,7 +287,13 @@ def _run_parallel_pair_stream(
                 pending.add(executor.submit(_evaluate_pair_batch, batch))
             if not pending:
                 break
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            done, pending = wait(
+                pending, timeout=progress_interval_seconds,
+                return_when=FIRST_COMPLETED,
+            )
+            if not done:
+                report_progress()
+                continue
             for future in done:
                 result = future.result()
                 for key, value in result.items():
