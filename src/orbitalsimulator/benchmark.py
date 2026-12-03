@@ -91,7 +91,7 @@ def main() -> None:
     parser.add_argument("--worker-batch-size", type=int, default=8,
                         help="pairs submitted per worker task (default: 8)")
     parser.add_argument("--cache-state-at", action="store_true",
-                        help="cache exact state_at results by satellite ID and time (single-process only)")
+                        help="cache exact state_at results by satellite ID and time (one independent cache per worker)")
     parser.add_argument("--sample-pairs", type=int, default=1000,
                         help="uniform reservoir sample size; 0 means all pairs")
     parser.add_argument("--geometry", choices=("deployed", "stowed", "both"), default="deployed")
@@ -115,8 +115,6 @@ def main() -> None:
 
     if args.workers < 1 or args.worker_batch_size < 1:
         parser.error("--workers and --worker-batch-size must be positive")
-    if args.cache_state_at and args.workers != 1:
-        parser.error("--cache-state-at requires --workers 1")
     if args.sample_pairs < 0:
         parser.error("--sample-pairs must be non-negative")
     if not math.isfinite(args.start_days) or not math.isfinite(args.horizon_days):

@@ -233,9 +233,9 @@ PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 0 --progress 
     --start-days 3 --horizon-days 1 --output day-3-to-4.json
 ```
 
-Use `--workers 5` to evaluate pairs in five separate worker processes (the default is one process). `--worker-batch-size 8` controls how many pairs are sent in each task. The pair stream remains lazy and only a bounded number of batches are in flight. Progress and aggregate counters are collected by the parent process. With multiprocessing, the soft time budget is checked before submitting more batches, so already-running batches can extend the run beyond the requested limit. The reported `peak_rss_mb` is the parent process RSS; it does not include worker memory.
+Use `--workers 5` to evaluate pairs in five separate worker processes (the default is one process). `--worker-batch-size 8` controls how many pairs are sent in each task. The pair stream remains lazy and only a bounded number of batches are in flight. Progress and aggregate counters are collected by the parent process. With multiprocessing, the soft time budget is checked before submitting more batches, so already-running batches can extend the run beyond the requested limit. The report records `peak_rss_mb` for the parent process and `peak_worker_rss_mb` for the maximum peak RSS reported by any worker process. These are per-process peaks, not a sum of simultaneous process memory.
 
-For a single-process exact `state_at` cache experiment, add `--cache-state-at --horizon-days 0.5`. The cache key is `(satellite_id, exact_elapsed_time)`; the report includes cache hits and misses. Caching is intentionally restricted to `--workers 1` for this experiment.
+For an exact `state_at` cache experiment, add `--cache-state-at --horizon-days 0.5`. The cache key is `(satellite_id, exact_elapsed_time)`. With multiple workers, each worker process owns an independent cache that persists across its assigned pair batches; cache hits and misses are aggregated in the report. Worker caches are not shared, and their memory use is reported separately from the parent process.
 
 Progress is emitted periodically to stderr (every 1,000 pairs or 5 seconds
 by default; configure with `--progress-interval-pairs` and

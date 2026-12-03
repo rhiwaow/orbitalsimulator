@@ -10,6 +10,8 @@ from orbitalsimulator.simulation import (
     SimulationConfig,
     SimulationProgress,
     run_scenario_screening,
+    _evaluate_pair_batch,
+    _initialise_pair_worker,
 )
 
 
@@ -90,9 +92,42 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(metrics.state_cache_hits, 2)
         self.assertEqual(metrics.state_cache_misses, 2)
 
-    def test_state_cache_requires_single_process(self):
-        with self.assertRaises(ValueError):
-            SimulationConfig(workers=2, cache_state_at=True)
+    def test_worker_cache_persists_across_pair_batches(self):
+        scenario, graph, body = self._scenario_and_graph()
+        config = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+            workers=2,
+            cache_state_at=True,
+        )
+
+        def repeated_state_queries(first, second, *args, **kwargs):
+            first.state_at(123.0)
+            first.state_at(123.0)
+            second.state_at(456.0)
+            second.state_at(456.0)
+            return []
+
+        _initialise_pair_worker(body, config)
+        try:
+            with patch(
+                "orbitalsimulator.simulation.find_collision_candidate_intervals",
+                side_effect=repeated_state_queries,
+            ):
+                first_batch = _evaluate_pair_batch(((scenario.failures[0], scenario.failures[1]),))
+                second_batch = _evaluate_pair_batch(((scenario.failures[0], scenario.failures[1]),))
+        finally:
+            _initialise_pair_worker(body, SimulationConfig())
+
+        self.assertEqual(first_batch["state_cache_misses"], 2)
+        self.assertEqual(first_batch["state_cache_hits"], 2)
+        self.assertEqual(second_batch["state_cache_misses"], 0)
+        self.assertEqual(second_batch["state_cache_hits"], 4)
+
+    def test_state_cache_can_be_enabled_with_multiple_processes(self):
+        config = SimulationConfig(workers=2, cache_state_at=True)
+        self.assertTrue(config.cache_state_at)
 
     def test_parallel_screening_matches_serial_metrics(self):
         scenario, graph, body = self._scenario_and_graph()
@@ -102,7 +137,15 @@ class SimulationRunnerTests(unittest.TestCase):
             refinement_tolerance_s=0.5,
         )
         serial = run_scenario_screening(scenario, graph, body, base)
-        parallel = run_scenario_screening(
+        parallel_config = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+            workers=2,
+            worker_batch_size=1,
+        )
+        parallel = run_scenario_screening(scenario, graph, body, parallel_config)
+        parallel_cached = run_scenario_screening(
             scenario, graph, body,
             SimulationConfig(
                 horizon_s=10.0,
@@ -110,6 +153,7 @@ class SimulationRunnerTests(unittest.TestCase):
                 refinement_tolerance_s=0.5,
                 workers=2,
                 worker_batch_size=1,
+                cache_state_at=True,
             ),
         )
         for field in (
@@ -120,6 +164,15 @@ class SimulationRunnerTests(unittest.TestCase):
             "state_propagation_calls", "completed",
         ):
             self.assertEqual(getattr(parallel, field), getattr(serial, field), field)
+            self.assertEqual(
+                getattr(parallel_cached, field), getattr(serial, field), field
+            )
+        self.assertEqual(
+            parallel_cached.state_cache_hits + parallel_cached.state_cache_misses,
+            parallel_cached.state_propagation_calls,
+        )
+        self.assertGreater(parallel_cached.state_cache_misses, 0)
+        self.assertGreaterEqual(parallel_cached.peak_worker_rss_mb, 0.0)
 
     def test_progress_interval_must_be_positive(self):
         scenario, graph, body = self._scenario_and_graph()

@@ -51,8 +51,6 @@ class SimulationConfig:
             raise ValueError("margin must be non-negative and interval budget positive")
         if self.workers < 1 or self.worker_batch_size < 1:
             raise ValueError("workers and worker_batch_size must be positive")
-        if self.cache_state_at and self.workers != 1:
-            raise ValueError("state_at caching currently requires workers=1")
         if self.max_pairs is not None and self.max_pairs < 0:
             raise ValueError("max_pairs must be non-negative")
         if self.time_budget_s is not None and (
@@ -113,6 +111,7 @@ class SimulationMetrics:
     state_cache_misses: int
     elapsed_seconds: float
     peak_rss_mb: float
+    peak_worker_rss_mb: float
     completed: bool
     sampled_run: bool
     pair_category: str
@@ -129,17 +128,20 @@ def _peak_rss_mb() -> float:
 # only the two FailedSatellite objects needed for each independent evaluation.
 _WORKER_BODY: CollisionBody | None = None
 _WORKER_CONFIG: SimulationConfig | None = None
+_WORKER_STATE_CACHE: dict[tuple[int, float], object] | None = None
+_WORKER_SATELLITE_IDS_BY_ORBIT: dict[int, int] = {}
 
 
 def _initialise_pair_worker(body: CollisionBody, config: SimulationConfig) -> None:
-    global _WORKER_BODY, _WORKER_CONFIG
+    global _WORKER_BODY, _WORKER_CONFIG, _WORKER_STATE_CACHE
     _WORKER_BODY = body
     _WORKER_CONFIG = config
+    _WORKER_STATE_CACHE = {} if config.cache_state_at else None
 
 
 def _evaluate_pair_batch(
     pairs: tuple[tuple[FailedSatellite, FailedSatellite], ...],
-) -> dict[str, int]:
+) -> dict[str, int | float]:
     """Evaluate one bounded batch in a worker and return local counters."""
     if _WORKER_BODY is None or _WORKER_CONFIG is None:
         raise RuntimeError("pair worker was not initialised")
@@ -149,12 +151,26 @@ def _evaluate_pair_batch(
         "coarse_intervals": 0, "refined_pairs": 0,
         "refined_intervals": 0, "sampled_contacts": 0,
         "unresolved": 0, "budget_errors": 0, "state_calls": 0,
+        "state_cache_hits": 0, "state_cache_misses": 0,
     }
     original_state_at = KeplerOrbit.state_at
+    _WORKER_SATELLITE_IDS_BY_ORBIT.clear()
+    for first, second in pairs:
+        _WORKER_SATELLITE_IDS_BY_ORBIT[id(first.orbit)] = first.satellite_id
+        _WORKER_SATELLITE_IDS_BY_ORBIT[id(second.orbit)] = second.satellite_id
 
     def counted_state_at(orbit: KeplerOrbit, elapsed_s: float):
         counts["state_calls"] += 1
-        return original_state_at(orbit, elapsed_s)
+        if _WORKER_STATE_CACHE is None:
+            return original_state_at(orbit, elapsed_s)
+        key = (_WORKER_SATELLITE_IDS_BY_ORBIT[id(orbit)], elapsed_s)
+        if key in _WORKER_STATE_CACHE:
+            counts["state_cache_hits"] += 1
+            return _WORKER_STATE_CACHE[key]
+        counts["state_cache_misses"] += 1
+        state = original_state_at(orbit, elapsed_s)
+        _WORKER_STATE_CACHE[key] = state
+        return state
 
     KeplerOrbit.state_at = counted_state_at
     try:
@@ -204,6 +220,7 @@ def _evaluate_pair_batch(
                 counts["unresolved"] += 1
     finally:
         KeplerOrbit.state_at = original_state_at
+    counts["peak_worker_rss_mb"] = _peak_rss_mb()
     return counts
 
 
@@ -244,6 +261,8 @@ def _run_parallel_pair_stream(
         "coarse_intervals": 0, "refined_pairs": 0,
         "refined_intervals": 0, "sampled_contacts": 0,
         "unresolved": 0, "budget_errors": 0, "state_calls": 0,
+        "state_cache_hits": 0, "state_cache_misses": 0,
+        "peak_worker_rss_mb": 0.0,
     }
     exhausted_stream = True
     batches = iter(_pair_batches(pairs, config.worker_batch_size, config.max_pairs))
@@ -270,7 +289,8 @@ def _run_parallel_pair_stream(
             totals["coarse_pairs"], totals["coarse_intervals"],
             totals["refined_pairs"], totals["refined_intervals"],
             totals["sampled_contacts"], totals["unresolved"],
-            totals["budget_errors"], totals["state_calls"], 0, 0, now - start,
+            totals["budget_errors"], totals["state_calls"],
+            totals["state_cache_hits"], totals["state_cache_misses"], now - start,
         ))
         last_progress_pairs = totals["processed"]
         last_progress_time = now
@@ -304,7 +324,10 @@ def _run_parallel_pair_stream(
             for future in done:
                 result = future.result()
                 for key, value in result.items():
-                    totals[key] += value
+                    if key == "peak_worker_rss_mb":
+                        totals[key] = max(totals[key], value)
+                    else:
+                        totals[key] += value
                 report_progress()
 
     elapsed = time.perf_counter() - start
@@ -317,8 +340,9 @@ def _run_parallel_pair_stream(
         totals["coarse_pairs"], totals["coarse_intervals"],
         totals["refined_pairs"], totals["refined_intervals"],
         totals["sampled_contacts"], totals["unresolved"],
-        totals["budget_errors"], totals["state_calls"], 0, 0, elapsed,
-        _peak_rss_mb(), exhausted_stream and totals["processed"] == theoretical_pairs,
+        totals["budget_errors"], totals["state_calls"],
+        totals["state_cache_hits"], totals["state_cache_misses"], elapsed,
+        _peak_rss_mb(), totals["peak_worker_rss_mb"], exhausted_stream and totals["processed"] == theoretical_pairs,
         sampled_run, pair_category, config.start_s, config.end_s,
     )
 
@@ -461,7 +485,7 @@ def _run_pair_stream(
         theoretical_pairs, processed, clear, coarse_pairs, coarse_intervals,
         refined_pairs, refined_intervals, sampled_contacts, unresolved,
         budget_errors, state_calls, state_cache_hits, state_cache_misses,
-        elapsed, _peak_rss_mb(),
+        elapsed, _peak_rss_mb(), 0.0,
         exhausted_stream and processed == theoretical_pairs, sampled_run, pair_category,
         config.start_s, config.end_s,
     )
