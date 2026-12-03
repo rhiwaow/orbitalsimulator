@@ -99,6 +99,7 @@ def main() -> None:
     parser.add_argument("--progress", action="store_true",
                         help="show periodic progress on stderr (full runs only)")
     parser.add_argument("--progress-interval-pairs", type=int, default=1000)
+    parser.add_argument("--progress-interval-seconds", type=float, default=5.0)
     parser.add_argument("--output", type=Path, default=None,
                         help="also write the JSON report to this path")
     args = parser.parse_args()
@@ -109,6 +110,8 @@ def main() -> None:
         parser.error("--start-days and --horizon-days must be non-negative")
     if args.progress_interval_pairs < 1:
         parser.error("--progress-interval-pairs must be positive")
+    if args.progress_interval_seconds <= 0.0:
+        parser.error("--progress-interval-seconds must be positive")
 
     start = time.perf_counter()
     model_config = ConstellationConfig(seed=args.seed)
@@ -159,6 +162,7 @@ def main() -> None:
                 metrics = run_scenario_screening(
                     scenario, graph, body, simulation_config,
                     callback, args.progress_interval_pairs,
+                    args.progress_interval_seconds,
                 )
                 if args.progress and not metrics.completed:
                     print(file=sys.stderr)
