@@ -163,7 +163,7 @@ def _implicit_relative_separation_bound(
     # residual(high)>0. The upper endpoint is therefore the safe side.
     root_lower = x0
     root_upper = critical
-    for _ in range(64):
+    for _ in range(32):
         midpoint = (root_lower + root_upper) / 2.0
         if residual(midpoint) >= 0.0:
             root_upper = midpoint
@@ -196,9 +196,12 @@ def _relative_acceleration_bound(
     """Bound relative acceleration over a midpoint-centred interval.
 
     The original sum of periapsis acceleration bounds is always available.
-    For equal-mu orbits, an implicit interval-wide separation bound can
+    The inexpensive PR #10 separation estimate is tried first and avoids
+    further work whenever it already proves the interval clear. Otherwise,
+    equal-mu orbits may use an implicit interval-wide separation bound to
     establish a tighter gravity-field Jacobian bound. Any uncertain or
-    numerically marginal case falls back to the original global bound.
+    numerically marginal case falls back to the best previously established
+    conservative bound.
     """
     first_periapsis = first.semi_major_axis_m * (1.0 - first.eccentricity)
     second_periapsis = second.semi_major_axis_m * (1.0 - second.eccentricity)
