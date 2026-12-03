@@ -29,6 +29,24 @@ class SimulationConfig:
     time_budget_s: float | None = None
     refine_candidates: bool = True
 
+    def __post_init__(self) -> None:
+        finite = (self.horizon_s, self.screening_tolerance_s,
+                  self.refinement_tolerance_s, self.numerical_margin_m)
+        if not all(math.isfinite(value) for value in finite):
+            raise ValueError("simulation times, tolerances and margin must be finite")
+        if self.horizon_s < 0.0 or self.screening_tolerance_s <= 0.0:
+            raise ValueError("horizon must be non-negative and screening tolerance positive")
+        if not (0.0 < self.refinement_tolerance_s <= self.screening_tolerance_s):
+            raise ValueError("refinement tolerance must be positive and no coarser than screening")
+        if self.numerical_margin_m < 0.0 or self.max_intervals_per_pair < 1:
+            raise ValueError("margin must be non-negative and interval budget positive")
+        if self.max_pairs is not None and self.max_pairs < 0:
+            raise ValueError("max_pairs must be non-negative")
+        if self.time_budget_s is not None and (
+            not math.isfinite(self.time_budget_s) or self.time_budget_s <= 0.0
+        ):
+            raise ValueError("time_budget_s must be finite and positive")
+
 
 @dataclass(frozen=True, slots=True)
 class SimulationMetrics:
