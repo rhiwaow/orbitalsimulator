@@ -24,12 +24,12 @@ from orbitalsimulator.orbit import KeplerOrbit
 class ContactSearchResult:
     """Outcome of conservative screening and sampled contact resolution.
 
-    first_contact_bracket_s encloses the earliest *observed* contact sample
+    first_observed_contact_bracket_s encloses the earliest *observed* contact sample
     transition. It is not necessarily the globally earliest contact if an
     earlier unresolved candidate interval exists.
     """
 
-    first_contact_bracket_s: tuple[float, float] | None
+    first_observed_contact_bracket_s: tuple[float, float] | None
     earliest_unresolved_interval: CollisionCandidateInterval | None
     candidate_intervals: tuple[CollisionCandidateInterval, ...]
     proven_no_contact: bool
@@ -104,7 +104,7 @@ def find_first_contact(
             earliest_unresolved = candidate
 
     return ContactSearchResult(
-        first_contact_bracket_s=first_bracket,
+        first_observed_contact_bracket_s=first_bracket,
         earliest_unresolved_interval=earliest_unresolved,
         candidate_intervals=candidates,
         proven_no_contact=False,
