@@ -199,7 +199,7 @@ class FirstContactTests(unittest.TestCase):
             mean_anomaly_at_epoch_rad=mean_anomaly,
         )
         entry_time = encounter_time - math.asin(
-            2.0 / RADIUS_M
+            math.sqrt(2.0) / RADIUS_M
         ) / reference.mean_motion_rad_s
         result = find_first_contact(
             first, second, self.body, self.body,
