@@ -65,8 +65,11 @@ class FirstContactTests(unittest.TestCase):
         )
         self.assertIsNotNone(result.first_contact_bracket_s)
         lower, upper = result.first_contact_bracket_s
-        self.assertLessEqual(lower, encounter_time)
-        self.assertLessEqual(upper, encounter_time)
+        expected_entry = encounter_time - math.asin(
+            math.sqrt(2.0) / RADIUS_M
+        ) / reference.mean_motion_rad_s
+        self.assertLessEqual(lower, expected_entry)
+        self.assertLessEqual(expected_entry, upper)
         self.assertLessEqual(upper - lower, 1e-3)
         # An earlier unresolved leaf may still contain an unsampled contact.
         if result.earliest_unresolved_interval is not None:
