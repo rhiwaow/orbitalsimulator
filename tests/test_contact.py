@@ -114,5 +114,58 @@ class FirstContactTests(unittest.TestCase):
             )
 
 
+
+    def test_earlier_tangency_remains_unresolved_before_later_contact(self):
+        # Synthetic large envelopes make the first local minimum a tangency,
+        # while a later part of the same relative trajectory enters the
+        # envelope. The deliberately large radius is for algorithm testing,
+        # not a physical satellite-size assumption.
+        first = orbit(
+            semi_major_axis_m=7_000_072.446512922,
+            eccentricity=0.016260340054834545,
+            inclination_rad=0.28483492056414017,
+            mean_anomaly_at_epoch_rad=4.416868978674767,
+        )
+        second = orbit(
+            semi_major_axis_m=7_000_104.180656956,
+            eccentricity=0.018306983602107103,
+            inclination_rad=0.34132107074606804,
+            raan_rad=0.43166291390372175,
+            argument_of_periapsis_rad=1.3507788847735416,
+            mean_anomaly_at_epoch_rad=2.817929312470674,
+        )
+        # The first local minimum is near 446.5s. A later approach enters
+        # the same envelope near 1375.5s.
+        tangent_separation_m = 1_407_632.957021973
+        body = CollisionBody(tangent_separation_m / 2.0)
+
+        result = find_first_contact(
+            first,
+            second,
+            body,
+            body,
+            0.0,
+            2_000.0,
+            time_tolerance_s=10.0,
+            refinement_time_tolerance_s=0.1,
+            max_intervals=100_000,
+        )
+
+        self.assertIsNotNone(result.first_observed_contact_bracket_s)
+        lower, upper = result.first_observed_contact_bracket_s
+        self.assertGreater(lower, 1_300.0)
+        self.assertLess(upper, 1_400.0)
+        self.assertTrue(result.unresolved_intervals)
+        self.assertTrue(any(
+            interval.start_s <= 446.518156 <= interval.end_s
+            for interval in result.unresolved_intervals
+        ))
+        self.assertTrue(all(
+            interval.end_s <= lower
+            for interval in result.unresolved_intervals
+        ))
+        self.assertIsNotNone(result.earliest_unresolved_interval)
+        self.assertFalse(result.proven_no_contact)
+
 if __name__ == "__main__":
     unittest.main()
