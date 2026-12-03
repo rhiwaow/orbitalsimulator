@@ -24,8 +24,9 @@ from orbitalsimulator.orbit import KeplerOrbit
 class ContactSearchResult:
     """Outcome of conservative screening and first-contact refinement.
 
-    first_observed_contact_bracket_s encloses a sampled contact. It can be
-    called globally earliest only when unresolved_intervals is empty.
+    first_observed_contact_bracket_s encloses a sampled contact. It encloses
+    the globally earliest possible contact only when
+    has_globally_earliest_contact_bracket is true.
     """
 
     first_observed_contact_bracket_s: tuple[float, float] | None
@@ -33,6 +34,19 @@ class ContactSearchResult:
     candidate_intervals: tuple[CollisionCandidateInterval, ...]
     proven_no_contact: bool
     unresolved_intervals: tuple[CollisionCandidateInterval, ...]
+
+    @property
+    def has_globally_earliest_contact_bracket(self) -> bool:
+        """Whether the observed bracket is also a bracket for global first contact.
+
+        Earlier candidate intervals must all have been proven clear. The
+        bracket itself may still have non-zero width; this property does not
+        claim an exact contact timestamp.
+        """
+        return (
+            self.first_observed_contact_bracket_s is not None
+            and not self.unresolved_intervals
+        )
 
 
 def find_first_contact(
@@ -58,8 +72,8 @@ def find_first_contact(
     a sampled point inside the pair envelope gives a bracket from the
     candidate start to its earliest sampled inside point. Earlier candidates
     that remain possible contacts are retained in unresolved_intervals.
-    Consequently, the observed bracket is globally earliest only when that
-    tuple is empty.
+    Consequently, the observed bracket encloses the globally earliest
+    possible contact only when has_globally_earliest_contact_bracket is true.
 
     Tangencies and contacts shorter than the final sampling spacing may
     remain unresolved. They are never treated as proof of no contact.

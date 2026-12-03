@@ -38,6 +38,7 @@ class FirstContactTests(unittest.TestCase):
             time_tolerance_s=1e-3,
         )
         self.assertTrue(result.proven_no_contact)
+        self.assertFalse(result.has_globally_earliest_contact_bracket)
         self.assertIsNone(result.first_observed_contact_bracket_s)
         self.assertIsNone(result.earliest_unresolved_interval)
 
@@ -48,6 +49,7 @@ class FirstContactTests(unittest.TestCase):
             time_tolerance_s=1e-3,
         )
         self.assertEqual(result.first_observed_contact_bracket_s, (0.0, 0.0))
+        self.assertTrue(result.has_globally_earliest_contact_bracket)
         self.assertIsNone(result.earliest_unresolved_interval)
 
     def test_crossing_between_coarse_samples_gets_contact_bracket(self):
@@ -70,6 +72,10 @@ class FirstContactTests(unittest.TestCase):
             result.earliest_unresolved_interval,
             result.unresolved_intervals[0] if result.unresolved_intervals else None,
         )
+        self.assertEqual(
+            result.has_globally_earliest_contact_bracket,
+            not result.unresolved_intervals,
+        )
         self.assertTrue(all(
             interval.end_s <= lower
             for interval in result.unresolved_intervals
@@ -87,7 +93,6 @@ class FirstContactTests(unittest.TestCase):
             candidate.start_s <= expected_entry <= candidate.end_s
             for candidate in result.candidate_intervals
         ))
-        # An earlier unresolved leaf may still contain an unsampled contact.
         if result.earliest_unresolved_interval is not None:
             self.assertLessEqual(
                 result.earliest_unresolved_interval.start_s, lower
@@ -104,6 +109,7 @@ class FirstContactTests(unittest.TestCase):
             time_tolerance_s=1e-3,
         )
         self.assertTrue(result.proven_no_contact)
+        self.assertFalse(result.has_globally_earliest_contact_bracket)
         self.assertEqual(result.unresolved_intervals, ())
 
     def test_invalid_interval_is_rejected(self):
@@ -114,10 +120,6 @@ class FirstContactTests(unittest.TestCase):
             )
 
     def test_earlier_tangency_remains_unresolved_before_later_contact(self):
-        # Synthetic large envelopes make the first local minimum a tangency,
-        # while a later part of the same relative trajectory enters the
-        # envelope. The deliberately large radius is for algorithm testing,
-        # not a physical satellite-size assumption.
         first = orbit(
             semi_major_axis_m=7_000_072.446512922,
             eccentricity=0.016260340054834545,
@@ -132,8 +134,6 @@ class FirstContactTests(unittest.TestCase):
             argument_of_periapsis_rad=1.3507788847735416,
             mean_anomaly_at_epoch_rad=2.817929312470674,
         )
-        # The first local minimum is near 446.5s. A later approach enters
-        # the same envelope near 1375.5s.
         tangent_separation_m = 1_407_632.957021973
         body = CollisionBody(tangent_separation_m / 2.0)
 
@@ -153,6 +153,7 @@ class FirstContactTests(unittest.TestCase):
         lower, upper = result.first_observed_contact_bracket_s
         self.assertGreater(lower, 1_300.0)
         self.assertLess(upper, 1_400.0)
+        self.assertFalse(result.has_globally_earliest_contact_bracket)
         self.assertTrue(result.unresolved_intervals)
         self.assertTrue(any(
             interval.start_s <= 446.518156 <= interval.end_s
@@ -164,6 +165,78 @@ class FirstContactTests(unittest.TestCase):
         ))
         self.assertIsNotNone(result.earliest_unresolved_interval)
         self.assertFalse(result.proven_no_contact)
+
+
+    def test_contact_at_closed_search_endpoint_is_retained(self):
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
+        result = find_first_contact(
+            first, second, self.body, self.body,
+            0.0, encounter_time, time_tolerance_s=1e-3,
+        )
+        self.assertIsNotNone(result.first_observed_contact_bracket_s)
+        lower, upper = result.first_observed_contact_bracket_s
+        self.assertLessEqual(lower, encounter_time)
+        self.assertLessEqual(upper, encounter_time)
+        self.assertTrue(any(
+            candidate.start_s <= encounter_time <= candidate.end_s
+            for candidate in result.candidate_intervals
+        ))
+
+    def test_search_start_exactly_at_contact_entry_is_immediate(self):
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
+        entry_time = encounter_time - math.asin(
+            math.sqrt(2.0) / RADIUS_M
+        ) / reference.mean_motion_rad_s
+        result = find_first_contact(
+            first, second, self.body, self.body,
+            entry_time, 300.0, time_tolerance_s=1e-3,
+        )
+        self.assertEqual(
+            result.first_observed_contact_bracket_s,
+            (entry_time, entry_time),
+        )
+        self.assertTrue(result.has_globally_earliest_contact_bracket)
+        self.assertEqual(result.unresolved_intervals, ())
+
+    def test_later_contact_window_does_not_replace_first_window(self):
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
+        wide_body = CollisionBody(1_000.0)
+        period = math.tau / reference.mean_motion_rad_s
+        result = find_first_contact(
+            first, second, wide_body, wide_body,
+            0.0, period, time_tolerance_s=0.05,
+            refinement_time_tolerance_s=0.003125,
+        )
+        self.assertIsNotNone(result.first_observed_contact_bracket_s)
+        lower, upper = result.first_observed_contact_bracket_s
+        second_crossing = encounter_time + period / 2.0
+        self.assertLess(upper, second_crossing)
+        self.assertTrue(any(
+            candidate.start_s <= second_crossing <= candidate.end_s
+            for candidate in result.candidate_intervals
+        ))
+        self.assertTrue(result.has_globally_earliest_contact_bracket)
 
 
 if __name__ == "__main__":
