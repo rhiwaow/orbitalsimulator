@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -174,7 +175,10 @@ class SimulationRunnerTests(unittest.TestCase):
             shared_cache_state_at=True,
         )
 
+        barrier = threading.Barrier(2)
+
         def repeated_state_queries(first, second, *args, **kwargs):
+            barrier.wait(timeout=5.0)
             first.state_at(123.0)
             first.state_at(123.0)
             second.state_at(456.0)
