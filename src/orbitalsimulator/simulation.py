@@ -497,8 +497,8 @@ def _run_threaded_pair_stream(
         last_progress_pairs = totals["processed"]
         last_progress_time = now
 
-    _initialise_pair_worker(body, config)
     with _THREAD_STATE_AT_PATCH_LOCK:
+        _initialise_pair_worker(body, config)
         original_state_at = KeplerOrbit.state_at
         global _THREAD_ORIGINAL_STATE_AT
         _THREAD_ORIGINAL_STATE_AT = original_state_at
