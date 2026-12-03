@@ -39,8 +39,19 @@ class ConstellationTests(unittest.TestCase):
         scenario = batch_failure_scenario(self.planes, 5000, 42, self.config)
         self.assertEqual(scenario.failed_count, 5000)
         self.assertEqual(len(scenario.batches), 766)
-        self.assertEqual(len({batch.plane_id for batch in scenario.batches}), 766)
+        self.assertLess(len({batch.plane_id for batch in scenario.batches}), 766)
         self.assertTrue(all(batch.deployed_slots == 15 for batch in scenario.batches))
+        windows = {}
+        for batch in scenario.batches:
+            windows.setdefault(batch.plane_id, []).append(
+                (batch.first_slot, batch.first_slot + batch.deployed_slots)
+            )
+        for plane_windows in windows.values():
+            ordered = sorted(plane_windows)
+            self.assertTrue(all(
+                previous[1] <= current[0]
+                for previous, current in zip(ordered, ordered[1:])
+            ))
         self.assertTrue(all(3 <= len(batch.failed_slots) <= 10 for batch in scenario.batches))
         self.assertEqual(sum(comb(len(batch.failed_slots), 2)
                              for batch in scenario.batches), 15794)
