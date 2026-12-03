@@ -36,7 +36,7 @@ public record KeplerOrbit(
 
     /** Orbital period in seconds. */
     public double periodS() {
-        return Math.tau / meanMotionRadS();
+        return (2.0 * Math.PI) / meanMotionRadS();
     }
 
     /** Propagate from the element epoch by elapsedSeconds. */
