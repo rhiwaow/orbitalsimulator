@@ -1,9 +1,9 @@
 """Resolve conservative collision candidates into first-contact bounds.
 
-A returned bracket encloses an observed outside-to-inside transition, or is a
-zero-width interval when contact is already present at the requested start.
-Candidate intervals preceding that bracket but lacking sampled contact remain
-explicitly unresolved: they may contain an unsampled tangency or short contact.
+A returned bracket encloses an observed contact time, or is a zero-width
+interval at a sampled time already inside the collision envelope. Candidate
+intervals preceding that bracket but lacking sampled contact remain explicitly
+unresolved: they may contain an unsampled tangency or short contact.
 """
 
 from __future__ import annotations
@@ -24,9 +24,9 @@ from orbitalsimulator.orbit import KeplerOrbit
 class ContactSearchResult:
     """Outcome of conservative screening and sampled contact resolution.
 
-    first_observed_contact_bracket_s encloses the earliest *observed* contact sample
-    transition. It is not necessarily the globally earliest contact if an
-    earlier unresolved candidate interval exists.
+    first_observed_contact_bracket_s encloses the earliest sampled time known
+    to be inside the envelope. It is not necessarily the globally earliest
+    contact if an earlier unresolved candidate interval exists.
     """
 
     first_observed_contact_bracket_s: tuple[float, float] | None
