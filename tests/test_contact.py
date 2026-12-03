@@ -68,7 +68,12 @@ class FirstContactTests(unittest.TestCase):
         expected_entry = encounter_time - math.asin(
             math.sqrt(2.0) / RADIUS_M
         ) / reference.mean_motion_rad_s
+        expected_exit = encounter_time + math.asin(
+            math.sqrt(2.0) / RADIUS_M
+        ) / reference.mean_motion_rad_s
         self.assertLessEqual(upper - lower, 1e-3)
+        self.assertLessEqual(lower, expected_exit)
+        self.assertLessEqual(expected_entry, upper)
         self.assertTrue(any(
             candidate.start_s <= expected_entry <= candidate.end_s
             for candidate in result.candidate_intervals
