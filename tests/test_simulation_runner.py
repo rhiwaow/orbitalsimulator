@@ -1,9 +1,11 @@
 import unittest
+from unittest.mock import patch
 
 from orbitalsimulator.collision import CollisionBody
 from orbitalsimulator.constellation import FailedSatellite, FailureScenario
 from orbitalsimulator.interaction import PlaneInteractionGraph
 from orbitalsimulator.orbit import KeplerOrbit
+from orbitalsimulator.conservative import find_collision_candidate_intervals
 from orbitalsimulator.simulation import (
     SimulationConfig,
     SimulationProgress,
@@ -40,12 +42,17 @@ class SimulationRunnerTests(unittest.TestCase):
         )
         updates = []
 
-        metrics = run_scenario_screening(
-            scenario, graph, body, config,
-            progress_callback=updates.append,
-            progress_interval_pairs=1,
-        )
+        with patch(
+            "orbitalsimulator.simulation.find_collision_candidate_intervals",
+            wraps=find_collision_candidate_intervals,
+        ) as detector:
+            metrics = run_scenario_screening(
+                scenario, graph, body, config,
+                progress_callback=updates.append,
+                progress_interval_pairs=1,
+            )
 
+        self.assertEqual(detector.call_args.args[4:6], (86_400.0, 86_410.0))
         self.assertEqual(metrics.start_s, 86_400.0)
         self.assertEqual(metrics.end_s, 86_410.0)
         self.assertEqual(metrics.processed_pairs, 1)
