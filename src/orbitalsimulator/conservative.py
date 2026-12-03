@@ -138,20 +138,20 @@ def find_collision_candidate_intervals(
         if separation_lower_bound > contact_distance + numerical_margin_m:
             return
 
-        sampled_distances = [
-            _norm(_relative_state(first, second, sample_s)[0])
-            for sample_s in (lower_s, midpoint_s, upper_s)
-        ]
-        sampled_contact = min(sampled_distances) <= contact_distance
-
         if upper_s - lower_s <= time_tolerance_s or midpoint_s in (
             lower_s, upper_s
         ):
+            # Parent samples are discarded when an interval is subdivided.
+            # Defer endpoint sampling until this interval becomes a leaf.
+            sampled_distances = [
+                _norm(_relative_state(first, second, sample_s)[0])
+                for sample_s in (lower_s, midpoint_s, upper_s)
+            ]
             candidates.append(
                 CollisionCandidateInterval(
                     start_s=lower_s,
                     end_s=upper_s,
-                    sampled_contact=sampled_contact,
+                    sampled_contact=min(sampled_distances) <= contact_distance,
                     minimum_sampled_separation_m=min(sampled_distances),
                 )
             )
@@ -228,20 +228,20 @@ def refine_collision_candidate_intervals(
         if separation_lower_bound > contact_distance + numerical_margin_m:
             return
 
-        sampled_distances = [
-            _norm(_relative_state(first, second, sample_s)[0])
-            for sample_s in (lower_s, midpoint_s, upper_s)
-        ]
-        sampled_contact = min(sampled_distances) <= contact_distance
-
         if upper_s - lower_s <= time_tolerance_s or midpoint_s in (
             lower_s, upper_s
         ):
+            # Parent samples are discarded when an interval is subdivided.
+            # Defer endpoint sampling until this interval becomes a leaf.
+            sampled_distances = [
+                _norm(_relative_state(first, second, sample_s)[0])
+                for sample_s in (lower_s, midpoint_s, upper_s)
+            ]
             refined.append(
                 CollisionCandidateInterval(
                     start_s=lower_s,
                     end_s=upper_s,
-                    sampled_contact=sampled_contact,
+                    sampled_contact=min(sampled_distances) <= contact_distance,
                     minimum_sampled_separation_m=min(sampled_distances),
                 )
             )
@@ -261,6 +261,14 @@ def refine_collision_candidate_intervals(
             raise ValueError("candidate intervals must be finite and ordered")
         previous_end = interval.end_s
         if interval.start_s == interval.end_s:
+            # Degenerate input intervals still consume work and must count
+            # against the same refinement budget as recursively inspected ones.
+            visited += 1
+            if visited > max_intervals:
+                raise RuntimeError(
+                    "maximum refinement interval budget exhausted; "
+                    "result is incomplete"
+                )
             separation = _norm(
                 _relative_state(first, second, interval.start_s)[0]
             )
