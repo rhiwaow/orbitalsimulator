@@ -97,12 +97,12 @@ From the repository root:
 
 ## First-contact resolution
 
-`find_first_contact` first screens the requested interval using the
-conservative candidate detector. It then recursively refines the retained
-candidate intervals using a finer time tolerance (one sixteenth of the
-screening tolerance by default). The refinement operation has a shared
-interval-work budget, and raises rather than returning an incomplete result
-if that budget is exhausted.
+find_first_contact first screens the requested interval using the conservative
+candidate detector. It then recursively refines the retained candidate
+intervals using a finer time tolerance (one sixteenth of the screening
+tolerance by default). The refinement operation has a shared interval-work
+budget, and raises rather than returning an incomplete result if that budget
+is exhausted.
 
 Refined candidates are examined chronologically. If a candidate contains a
 sampled position inside the pair collision envelope, the function returns a
@@ -111,14 +111,18 @@ This bracket is no wider than the refinement tolerance. If contact is already
 present at the requested start, the function returns the zero-width bracket
 at that instant without subdividing the interval.
 
-The result also includes **all unresolved candidate intervals before the
-observed contact bracket**. Such an interval may contain an unsampled
-tangency or a short contact. The observed bracket can therefore be called
-globally earliest only when the unresolved-interval list is empty. If no
-sampled contact is found, all remaining candidates are reported as
-unresolved; they are not treated as proof of no contact.
+The result also includes all unresolved candidate intervals before the
+observed contact bracket. Such an interval may contain an unsampled tangency
+or a short contact. The observed bracket can therefore be called a bracket
+for the globally earliest possible contact only when
+ContactSearchResult.has_globally_earliest_contact_bracket is true. That
+property does not claim an exact contact timestamp: it means all earlier
+candidate intervals have been proven clear, and the reported bracket encloses
+the earliest contact.
 
-If conservative screening and refinement return no candidates, the result
-reports no possible contact under the screening bound (subject to the
-floating-point qualification above). The interval budget applies separately
-to initial screening and to the refinement pass.
+If no sampled contact is found, all remaining candidates are reported as
+unresolved; they are not treated as proof of no contact. If conservative
+screening and refinement return no candidates, the result reports no possible
+contact under the screening bound (subject to the floating-point qualification
+above). The interval budget applies separately to initial screening and the
+refinement pass.
