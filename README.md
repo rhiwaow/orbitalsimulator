@@ -143,3 +143,68 @@ screening and refinement return no candidates, the result reports no possible
 contact under the screening bound (subject to the floating-point qualification
 above). The interval budget applies separately to initial screening and the
 refinement pass.
+
+
+## Representative constellation prototype
+
+The constellation generator builds the representative four-group configuration as 1,544 orbital planes containing 998,240 satellite slots. The satellite population is kept implicit: the model stores plane parameters and slot ranges, then materializes only the failed satellites selected for a scenario.
+
+The baseline shell configuration is:
+
+| Group | Altitude (km) | Inclination (degrees) | Shells | Planes per shell | Satellites per plane |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| G1 | 686–718 | 29.32–30.50 | 25 | 30 | 333 |
+| G3 | 707–744 | 97.13–98.22 | 22 | 1 | 11,131 |
+| G2 | 946–978 | 29.36–30.50 | 25 | 30 | 333 |
+| G4 | 967–1,002 | 99.36–99.45 | 22 | 1 | 11,539 |
+
+Shell altitude and inclination are distributed evenly across each group's ranges. Prograde planes have evenly spaced RAANs with a seeded shell offset; each retrograde shell has one seeded random RAAN. Each plane receives one nominal eccentricity, argument of periapsis, and mean-anomaly offset. Satellite slots are evenly phased in mean anomaly within their plane.
+
+The working orbital-uncertainty defaults are eccentricity 0.0001–0.001 per plane and an individual semi-major-axis deviation of ±1 km. Individual eccentricity, periapsis, inclination, and RAAN deviations are configurable and default to zero. These are scenario assumptions, not verified insertion tolerances.
+
+### Failure scenarios
+
+Two deterministic 5,000-failure scenarios are generated:
+
+- **Random:** 5,000 satellite slots selected uniformly without replacement.
+- **Batch:** deployment groups of 15 neighbouring slots in one plane, with 3–10 failed slots selected from each group. The final batch is clipped to reach exactly 5,000 failures. The baseline uses at most one deployment batch per plane.
+
+Only failed satellites are collision targets in this initial dead-satellite baseline. The surviving members of a deployment batch remain represented in the batch metadata but are not included as collision targets.
+
+### Conservative plane interaction graph
+
+`build_plane_interaction_graph` first builds a static graph of geometrically compatible plane pairs. Each plane is represented by a radial envelope derived from its semi-major-axis and eccentricity uncertainty.
+
+For non-parallel planes, the intersection line has two antipodal nodes. The filter expands each node by a finite-radius angular neighbourhood. For plane angle `theta`, minimum possible orbital radius `r_min`, and pair contact distance `R`, the half-angle is bounded by:
+
+```
+delta = asin(R / (r_min * sin(theta)))
+```
+
+The radial ranges of both orbits are then bounded over those node neighbourhoods, including argument-of-periapsis uncertainty. A plane pair is retained if the two radial intervals can approach within `R` at either node.
+
+Nearly parallel planes, neighbourhoods too wide for a useful node bound, and any non-zero inclination/RAAN uncertainty use the broader full radial-envelope fallback. Every plane also has a self-edge for within-plane pairs. The graph is a conservative broad phase: it can retain false positives, but it must not discard a possible encounter under the configured ideal-orbit and uncertainty assumptions. It does not account for satellite phase; the temporal stage does that.
+
+The scenario-specific graph combines the static plane edges with the failed satellites actually present in each plane. Candidate satellite pairs are generated lazily, without materializing the full pair list.
+
+### End-to-end resource benchmark
+
+Run from the repository root:
+
+```bash
+PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 1000
+```
+
+The default takes a uniform reservoir sample of 1,000 candidate satellite pairs per scenario. Use `--sample-pairs 0` to process every graph-filtered pair. Other useful options include:
+
+- `--geometry deployed|stowed|both`
+- `--horizon-days 7`
+- `--screening-tolerance-s 10`
+- `--refinement-tolerance-s 0.625`
+- `--max-intervals 200000`
+- `--time-budget-s 60` (a soft limit checked between pairs; one pair can overrun it)
+- `--no-refine` to measure the initial conservative screening stage only
+
+The JSON report includes plane-pair and satellite-pair counts, work completed, candidate and unresolved pairs, interval-budget exhaustion, propagation-call count, elapsed time, and process peak resident memory.
+
+A sampled run is an estimate, not a complete simulation. Even a complete run only establishes the result of the configured conservative screening and refinement stages. Remaining candidate intervals are unresolved rather than declared collisions. This prototype does not yet classify collision significance by relative energy, establish a global earliest contact across all pairs, generate debris, or model perturbations such as J2 and atmospheric drag.
