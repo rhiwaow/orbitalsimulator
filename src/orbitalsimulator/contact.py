@@ -73,6 +73,16 @@ def find_first_contact(
             "refinement_time_tolerance_s must not exceed time_tolerance_s"
         )
 
+    threshold = collision_distance(first_body, second_body)
+    start_separation = _norm(_relative_state(first, second, start_s)[0])
+    if start_separation <= threshold:
+        immediate = CollisionCandidateInterval(
+            start_s, start_s, True, start_separation
+        )
+        return ContactSearchResult(
+            (start_s, start_s), None, (immediate,), False, ()
+        )
+
     coarse_candidates = find_collision_candidate_intervals(
         first,
         second,
@@ -100,7 +110,6 @@ def find_first_contact(
     if not candidates:
         return ContactSearchResult(None, None, (), True, ())
 
-    threshold = collision_distance(first_body, second_body)
     unresolved: list[CollisionCandidateInterval] = []
     first_bracket: tuple[float, float] | None = None
 
