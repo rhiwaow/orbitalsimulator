@@ -219,9 +219,10 @@ def batch_failure_scenario(
 ) -> FailureScenario:
     """Create 15-slot deployment batches with 3-10 failures per batch.
 
-    A plane is selected at most once in this baseline. The final batch is
-    clipped to the remaining failure count. Non-failed deployed slots are
-    represented by batch metadata but are not collision targets.
+    Deployment windows are non-overlapping within each plane, but a plane
+    may host more than one batch. The final batch is clipped to the remaining
+    failure count. Non-failed deployed slots are represented by batch metadata
+    but are not collision targets.
     """
     total = total_satellites(planes)
     if count < 0 or count > total:
@@ -239,15 +240,24 @@ def batch_failure_scenario(
         batch_sizes.append(failed_in_batch)
         remaining -= failed_in_batch
 
-    plane_order = list(planes)
-    placement_rng.shuffle(plane_order)
-    if len(batch_sizes) > len(plane_order):
-        raise RuntimeError("not enough distinct planes to place requested deployment batches")
-
+    reserved_windows: dict[int, list[tuple[int, int]]] = {}
     failures = []
     batches = []
-    for batch_id, (plane, failed_in_batch) in enumerate(zip(plane_order, batch_sizes)):
-        first_slot = placement_rng.randrange(plane.satellite_count - 15 + 1)
+    for batch_id, failed_in_batch in enumerate(batch_sizes):
+        placement = None
+        for _ in range(1000):
+            plane = placement_rng.choice(planes)
+            first_slot = placement_rng.randrange(plane.satellite_count - 15 + 1)
+            end_slot = first_slot + 15
+            occupied = reserved_windows.setdefault(plane.plane_id, [])
+            if all(end_slot <= old_start or first_slot >= old_end
+                   for old_start, old_end in occupied):
+                placement = (plane, first_slot)
+                occupied.append((first_slot, end_slot))
+                break
+        if placement is None:
+            raise RuntimeError("could not place a non-overlapping 15-slot deployment batch")
+        plane, first_slot = placement
         offsets = tuple(sorted(placement_rng.sample(range(15), failed_in_batch)))
         failed_slots = tuple(first_slot + offset for offset in offsets)
         batches.append(DeploymentBatch(batch_id, plane.plane_id, first_slot, 15, failed_slots))
