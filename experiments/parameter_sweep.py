@@ -148,7 +148,7 @@ def run_case(inclination_delta, eccentricity, offset, repeats):
     pr10 = run_coarse_policy(first, second, pr10_bound, repeats)
     pr11 = run_coarse_policy(first, second, pr11_bound, repeats)
     # The hybrid uses PR11 in coarse screening, so its coarse pass is the
-    # same measurement as PR11_both_phases; its distinct refinement behavior
+    # same measurement as PR11_coarse; its distinct refinement behavior
     # is covered by --refine-selected below.
     identical = pr10["output"] == pr11["output"]
     if not identical:
