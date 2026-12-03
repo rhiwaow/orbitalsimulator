@@ -119,8 +119,9 @@ def find_collision_candidate_intervals(
     """Conservatively retain intervals that may contain envelope contact.
 
     At each interval midpoint, relative motion is bounded by its tangent-line
-    approximation plus 0.5*A_max*tau^2, where A_max is a global upper bound
-    on relative acceleration derived from both orbits' periapsis radii.
+    approximation plus 0.5*A_max*tau^2. A_max starts with the global
+    periapsis-based bound and, for equal-mu orbits that remain sufficiently
+    close, is tightened using the gravity-field Jacobian.
 
     If the resulting lower bound on separation exceeds the pair contact
     distance plus numerical_margin_m, the entire interval is discarded.
