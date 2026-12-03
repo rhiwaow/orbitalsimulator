@@ -24,6 +24,23 @@ These are modelling assumptions, not verified physical dimensions. If the
 pairwise collision cross-section instead, the input convention must be changed
 rather than applying the radii twice.
 
+## Orbital propagation baseline
+
+`KeplerOrbit` represents an elliptic orbit using classical orbital elements
+at an epoch. `state_at(elapsed_s)` returns inertial Cartesian position and
+velocity, using the supplied gravitational parameter.
+
+- Angles are radians; distance is metres; time is seconds.
+- Mean motion is derived from the semi-major axis, so differences in
+  semi-major axis naturally produce phase drift.
+- Propagation is ideal two-body Kepler motion only.
+- Perturbations, manoeuvres, collision detection, and debris evolution are
+  not implemented in this module.
+- Only elliptic orbits (0 <= eccentricity < 1) are supported.
+
+This is the reference propagator for validating later encounter-detection
+algorithms, not yet the high-throughput constellation propagator.
+
 ## Tests
 
 From the repository root:
