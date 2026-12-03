@@ -59,6 +59,128 @@ def _linear_segment_minimum(
     return _norm(linear_position)
 
 
+def _implicit_relative_separation_bound(
+    gravitational_parameter: float,
+    minimum_periapsis_m: float,
+    relative_position: tuple[float, float, float],
+    relative_velocity: tuple[float, float, float],
+    half_width_s: float,
+) -> float | None:
+    """Find a conservative bound on relative separation, or return None.
+
+    Let D be the maximum relative separation in the interval. If D is known,
+    the segment joining the two spacecraft remains at least rp-D from the
+    central body, where rp is the smaller periapsis radius. The gravity-field
+    Jacobian then bounds relative acceleration by 2*mu*D/(rp-D)^3.
+
+    Taylor's theorem gives the self-consistency condition
+
+        D >= |p| + |v|*h + mu*D*h^2/(rp-D)^3.
+
+    This routine solves for a value satisfying that condition. A first-exit
+    argument then establishes the interval-wide separation bound in exact
+    arithmetic. If no safely verifiable solution is found, None requests the
+    conservative global-acceleration fallback.
+    """
+    if (
+        not math.isfinite(gravitational_parameter)
+        or gravitational_parameter <= 0.0
+        or not math.isfinite(minimum_periapsis_m)
+        or minimum_periapsis_m <= 0.0
+        or not math.isfinite(half_width_s)
+        or half_width_s < 0.0
+    ):
+        return None
+
+    position_norm = _norm(relative_position)
+    velocity_norm = _norm(relative_velocity)
+    if not math.isfinite(position_norm) or not math.isfinite(velocity_norm):
+        return None
+
+    # Round the initial straight-line estimate outward before solving.
+    initial_separation = position_norm + velocity_norm * half_width_s
+    if not math.isfinite(initial_separation):
+        return None
+    initial_separation = math.nextafter(initial_separation, math.inf)
+
+    if initial_separation == 0.0:
+        return 0.0
+    if initial_separation >= minimum_periapsis_m:
+        return None
+    if half_width_s == 0.0:
+        return initial_separation
+
+    # Dimensionless form avoids mixing orbital-scale lengths and powers.
+    x0 = initial_separation / minimum_periapsis_m
+    alpha = (
+        gravitational_parameter * half_width_s * half_width_s
+        / (minimum_periapsis_m ** 3)
+    )
+    if not math.isfinite(alpha) or alpha <= 0.0:
+        return None if not math.isfinite(alpha) else initial_separation
+    x0 = math.nextafter(x0, 1.0)
+    if x0 >= 1.0:
+        return None
+
+    def derivative(x: float) -> float:
+        gap = 1.0 - x
+        try:
+            return 1.0 - alpha * (1.0 + 2.0 * x) / (gap ** 4)
+        except (OverflowError, ZeroDivisionError):
+            return -math.inf
+
+    def residual(x: float) -> float:
+        gap = 1.0 - x
+        try:
+            return x - x0 - alpha * x / (gap ** 3)
+        except (OverflowError, ZeroDivisionError):
+            return -math.inf
+
+    # The residual is concave. Its derivative decreases monotonically, so
+    # there is at most one maximum. If we cannot safely bracket that maximum,
+    # decline the tightening rather than guessing.
+    critical_lower = x0
+    critical_upper = 1.0 - 1e-6
+    if derivative(critical_lower) <= 0.0:
+        return None
+    if derivative(critical_upper) >= 0.0:
+        return None
+
+    for _ in range(64):
+        midpoint = (critical_lower + critical_upper) / 2.0
+        if derivative(midpoint) > 0.0:
+            critical_lower = midpoint
+        else:
+            critical_upper = midpoint
+    critical = (critical_lower + critical_upper) / 2.0
+    maximum_residual = residual(critical)
+    if not math.isfinite(maximum_residual) or maximum_residual <= 1e-13:
+        return None
+
+    # Locate the first root while maintaining residual(low)<0 and
+    # residual(high)>0. The upper endpoint is therefore the safe side.
+    root_lower = x0
+    root_upper = critical
+    for _ in range(64):
+        midpoint = (root_lower + root_upper) / 2.0
+        if residual(midpoint) >= 0.0:
+            root_upper = midpoint
+        else:
+            root_lower = midpoint
+
+    padding = max(16.0 * math.ulp(root_upper), 1e-14)
+    safe_root = min(critical, root_upper + padding)
+    if residual(safe_root) < 0.0:
+        safe_root = critical
+    if residual(safe_root) <= 0.0 or safe_root >= 1.0:
+        return None
+
+    separation_bound = safe_root * minimum_periapsis_m
+    if not math.isfinite(separation_bound):
+        return None
+    return math.nextafter(separation_bound, math.inf)
+
+
 def _relative_acceleration_bound(
     first: KeplerOrbit,
     second: KeplerOrbit,
@@ -66,14 +188,12 @@ def _relative_acceleration_bound(
     relative_velocity: tuple[float, float, float],
     half_width_s: float,
 ) -> float:
-    """Bound relative acceleration throughout an interval centred at its midpoint.
+    """Bound relative acceleration over a midpoint-centred interval.
 
-    The sum of the individual periapsis acceleration bounds first gives a
-    bound on how far apart the trajectories can get during the interval.
-    When both orbits use the same gravitational parameter and that distance
-    is smaller than the minimum periapsis radius, the gravity-field Jacobian
-    gives a tighter bound: its operator norm is at most 2*mu/r_min^3.
-    Otherwise the original sum-of-accelerations bound is retained.
+    The original sum of periapsis acceleration bounds is always available.
+    For equal-mu orbits, an implicit interval-wide separation bound can
+    establish a tighter gravity-field Jacobian bound. Any uncertain or
+    numerically marginal case falls back to the original global bound.
     """
     first_periapsis = first.semi_major_axis_m * (1.0 - first.eccentricity)
     second_periapsis = second.semi_major_axis_m * (1.0 - second.eccentricity)
@@ -84,24 +204,30 @@ def _relative_acceleration_bound(
     if first.mu_m3_s2 != second.mu_m3_s2:
         return global_bound
 
-    # Taylor's theorem and |r_rel''| <= global_bound bound the separation
-    # everywhere in this interval, using state values at its midpoint.
-    maximum_separation = (
-        _norm(relative_position)
-        + _norm(relative_velocity) * half_width_s
-        + 0.5 * global_bound * half_width_s * half_width_s
-    )
     minimum_periapsis = min(first_periapsis, second_periapsis)
-    if maximum_separation >= minimum_periapsis:
-        return global_bound
-
-    # Every point on the segment joining the two satellite positions is at
-    # least minimum_periapsis - maximum_separation from Earth's centre.
-    # The Jacobian of -mu*r/|r|^3 has operator norm <= 2*mu/|r|^3.
-    clearance = minimum_periapsis - maximum_separation
-    local_bound = (
-        2.0 * first.mu_m3_s2 * maximum_separation / (clearance**3)
+    separation_bound = _implicit_relative_separation_bound(
+        first.mu_m3_s2,
+        minimum_periapsis,
+        relative_position,
+        relative_velocity,
+        half_width_s,
     )
+    if separation_bound is None:
+        return global_bound
+    if separation_bound == 0.0:
+        return 0.0
+
+    clearance = minimum_periapsis - separation_bound
+    if clearance <= 0.0:
+        return global_bound
+    try:
+        local_bound = (
+            2.0 * first.mu_m3_s2 * separation_bound / (clearance ** 3)
+        )
+    except (OverflowError, ZeroDivisionError):
+        return global_bound
+    if not math.isfinite(local_bound) or local_bound < 0.0:
+        return global_bound
     return min(global_bound, local_bound)
 
 
