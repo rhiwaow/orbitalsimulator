@@ -1,7 +1,8 @@
 """End-to-end dead-satellite candidate screening and resource accounting."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
+import math
 import resource
 import time
 from typing import Iterable
@@ -153,7 +154,7 @@ def _run_pair_stream(
         theoretical_pairs, processed, clear, coarse_pairs, coarse_intervals,
         refined_pairs, refined_intervals, sampled_contacts, unresolved,
         budget_errors, state_calls, elapsed, _peak_rss_mb(),
-        exhausted_stream and processed == theoretical_pairs, sampled_run,
+        exhausted_stream and processed == theoretical_pairs, sampled_run, pair_category,
     )
 
 
@@ -172,7 +173,11 @@ def run_scenario_sample(
     scenario: FailureScenario, graph: PlaneInteractionGraph, body: CollisionBody,
     sample_size: int, seed: int = 42,
     config: SimulationConfig = SimulationConfig(),
+    same_plane: bool | None = None,
 ) -> SimulationMetrics:
-    total_pairs = count_candidate_satellite_pairs(scenario, graph)
-    pairs = sample_candidate_satellite_pairs(scenario, graph, sample_size, seed)
-    return _run_pair_stream(scenario, graph, body, config, pairs, total_pairs, True)
+    total_pairs = count_candidate_satellite_pairs(scenario, graph, same_plane)
+    pairs = sample_candidate_satellite_pairs(scenario, graph, sample_size, seed, same_plane)
+    category = "all" if same_plane is None else ("same_plane" if same_plane else "cross_plane")
+    return _run_pair_stream(
+        scenario, graph, body, config, pairs, total_pairs, True, category,
+    )
