@@ -169,21 +169,4 @@ def find_collision_candidate_intervals(
     else:
         inspect(start_s, end_s)
 
-    # Merge adjacent leaves while preserving whether any sample observed
-    # contact and the smallest sampled separation in the merged interval.
-    merged: list[CollisionCandidateInterval] = []
-    for candidate in candidates:
-        if merged and candidate.start_s <= merged[-1].end_s:
-            previous = merged[-1]
-            merged[-1] = CollisionCandidateInterval(
-                previous.start_s,
-                max(previous.end_s, candidate.end_s),
-                previous.sampled_contact or candidate.sampled_contact,
-                min(
-                    previous.minimum_sampled_separation_m,
-                    candidate.minimum_sampled_separation_m,
-                ),
-            )
-        else:
-            merged.append(candidate)
-    return tuple(merged)
+    return tuple(candidates)
