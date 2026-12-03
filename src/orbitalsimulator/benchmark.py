@@ -9,6 +9,7 @@ import argparse
 from dataclasses import asdict
 import json
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -23,6 +24,23 @@ from .simulation import (
     SimulationConfig, SimulationProgress, run_scenario_sample,
     run_scenario_screening,
 )
+
+
+def _source_revision() -> dict:
+    """Identify the source checkout when the runner is executed from Git."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        revision = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip()
+        dirty = bool(subprocess.run(
+            ["git", "status", "--porcelain"], cwd=root, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip())
+        return {"commit": revision, "working_tree_dirty": dirty}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "working_tree_dirty": None}
 
 
 def _scenario_summary(scenario) -> dict:
@@ -142,6 +160,8 @@ def main() -> None:
                     scenario, graph, body, simulation_config,
                     callback, args.progress_interval_pairs,
                 )
+                if args.progress and not metrics.completed:
+                    print(file=sys.stderr)
                 screening = {"all": asdict(metrics)}
             else:
                 if args.progress:
@@ -181,7 +201,12 @@ def main() -> None:
             "geometry": args.geometry,
             "simulation_config": asdict(simulation_config),
             "sample_pairs": args.sample_pairs,
-            "sample_seed_rule": "constellation seed + scenario offset + category offset",
+            "sample_seeds": {
+                f"{scenario}_{category}": args.seed + scenario_offset + category_offset
+                for scenario, scenario_offset in (("random", 0), ("batch", 1000))
+                for category, category_offset in (("same_plane", 1), ("cross_plane", 2))
+            },
+            "source": _source_revision(),
             "sampled_run": args.sample_pairs != 0,
         },
         "model": {
