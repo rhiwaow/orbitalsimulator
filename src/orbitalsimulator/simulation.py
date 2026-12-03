@@ -141,7 +141,7 @@ def _initialise_pair_worker(body: CollisionBody, config: SimulationConfig) -> No
 
 def _evaluate_pair_batch(
     pairs: tuple[tuple[FailedSatellite, FailedSatellite], ...],
-) -> dict[str, int]:
+) -> dict[str, int | float]:
     """Evaluate one bounded batch in a worker and return local counters."""
     if _WORKER_BODY is None or _WORKER_CONFIG is None:
         raise RuntimeError("pair worker was not initialised")
