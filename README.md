@@ -233,8 +233,9 @@ PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 0 --progress 
     --start-days 3 --horizon-days 1 --output day-3-to-4.json
 ```
 
-Progress is emitted periodically to stderr (every 1,000 pairs by default;
-configure with `--progress-interval-pairs`). Sampled benchmark runs continue
+Progress is emitted periodically to stderr (every 1,000 pairs or 5 seconds
+by default; configure with `--progress-interval-pairs` and
+`--progress-interval-seconds`). Sampled benchmark runs continue
 to report their results at completion; live progress is intended for exhaustive
 runs. The current runner does not yet persist resumable checkpoints or stop at
 a detected contact. A sampled contact is a sampled point inside the geometric
