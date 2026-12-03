@@ -34,12 +34,29 @@ velocity, using the supplied gravitational parameter.
 - Mean motion is derived from the semi-major axis, so differences in
   semi-major axis naturally produce phase drift.
 - Propagation is ideal two-body Kepler motion only.
-- Perturbations, manoeuvres, collision detection, and debris evolution are
-  not implemented in this module.
+- Perturbations, manoeuvres, and debris evolution are not implemented.
 - Only elliptic orbits (0 <= eccentricity < 1) are supported.
 
-This is the reference propagator for validating later encounter-detection
-algorithms, not yet the high-throughput constellation propagator.
+This is the reference propagator for validating later high-throughput
+propagation and encounter-detection algorithms.
+
+## Reference encounter search
+
+`find_closest_approach` samples the relative trajectory at intervals no
+larger than the caller-supplied `max_step_s`, identifies sampled local
+minima, and refines each bracketed minimum with golden-section minimisation.
+It also considers both ends of the requested closed time interval.
+
+The result includes the time and distance of the selected closest approach,
+relative speed at that time, the sum of the two individual collision radii,
+and whether the circular-equivalent envelopes touch or overlap.
+
+**Resolution limitation:** this is a reference search, not a conservative
+collision guarantee. If multiple extrema occur between adjacent samples, a
+narrow minimum can be missed. The caller must choose a sufficiently small
+step for the orbital cases being studied. A later adaptive/conservative event
+detector must be validated against this baseline and must address this
+limitation explicitly.
 
 ## Tests
 
