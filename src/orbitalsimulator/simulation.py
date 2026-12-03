@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from itertools import islice
 import math
 import resource
 import time
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 
 from .collision import CollisionBody
 from .constellation import FailureScenario, FailedSatellite
@@ -30,6 +32,8 @@ class SimulationConfig:
     time_budget_s: float | None = None
     refine_candidates: bool = True
     start_s: float = 0.0
+    workers: int = 1
+    worker_batch_size: int = 8
 
     def __post_init__(self) -> None:
         finite = (self.start_s, self.horizon_s, self.screening_tolerance_s,
@@ -44,6 +48,8 @@ class SimulationConfig:
             raise ValueError("refinement tolerance must be positive and no coarser than screening")
         if self.numerical_margin_m < 0.0 or self.max_intervals_per_pair < 1:
             raise ValueError("margin must be non-negative and interval budget positive")
+        if self.workers < 1 or self.worker_batch_size < 1:
+            raise ValueError("workers and worker_batch_size must be positive")
         if self.max_pairs is not None and self.max_pairs < 0:
             raise ValueError("max_pairs must be non-negative")
         if self.time_budget_s is not None and (
@@ -111,6 +117,197 @@ def _peak_rss_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024.0
 
 
+
+# Worker state is initialised once per child process. Pair batches then contain
+# only the two FailedSatellite objects needed for each independent evaluation.
+_WORKER_BODY: CollisionBody | None = None
+_WORKER_CONFIG: SimulationConfig | None = None
+
+
+def _initialise_pair_worker(body: CollisionBody, config: SimulationConfig) -> None:
+    global _WORKER_BODY, _WORKER_CONFIG
+    _WORKER_BODY = body
+    _WORKER_CONFIG = config
+
+
+def _evaluate_pair_batch(
+    pairs: tuple[tuple[FailedSatellite, FailedSatellite], ...],
+) -> dict[str, int]:
+    """Evaluate one bounded batch in a worker and return local counters."""
+    if _WORKER_BODY is None or _WORKER_CONFIG is None:
+        raise RuntimeError("pair worker was not initialised")
+    body, config = _WORKER_BODY, _WORKER_CONFIG
+    counts = {
+        "processed": 0, "clear": 0, "coarse_pairs": 0,
+        "coarse_intervals": 0, "refined_pairs": 0,
+        "refined_intervals": 0, "sampled_contacts": 0,
+        "unresolved": 0, "budget_errors": 0, "state_calls": 0,
+    }
+    original_state_at = KeplerOrbit.state_at
+
+    def counted_state_at(orbit: KeplerOrbit, elapsed_s: float):
+        counts["state_calls"] += 1
+        return original_state_at(orbit, elapsed_s)
+
+    KeplerOrbit.state_at = counted_state_at
+    try:
+        for first, second in pairs:
+            counts["processed"] += 1
+            try:
+                candidates = find_collision_candidate_intervals(
+                    first.orbit, second.orbit, body, body,
+                    config.start_s, config.end_s,
+                    time_tolerance_s=config.screening_tolerance_s,
+                    numerical_margin_m=config.numerical_margin_m,
+                    max_intervals=config.max_intervals_per_pair,
+                )
+            except RuntimeError:
+                counts["budget_errors"] += 1
+                counts["unresolved"] += 1
+                continue
+            if not candidates:
+                counts["clear"] += 1
+                continue
+            counts["coarse_pairs"] += 1
+            counts["coarse_intervals"] += len(candidates)
+            if not config.refine_candidates:
+                if any(candidate.sampled_contact for candidate in candidates):
+                    counts["sampled_contacts"] += 1
+                else:
+                    counts["unresolved"] += 1
+                continue
+            try:
+                refined = refine_collision_candidate_intervals(
+                    first.orbit, second.orbit, body, body, candidates,
+                    time_tolerance_s=config.refinement_tolerance_s,
+                    numerical_margin_m=config.numerical_margin_m,
+                    max_intervals=config.max_intervals_per_pair,
+                )
+            except RuntimeError:
+                counts["budget_errors"] += 1
+                counts["unresolved"] += 1
+                continue
+            counts["refined_pairs"] += 1
+            counts["refined_intervals"] += len(refined)
+            if not refined:
+                counts["clear"] += 1
+            elif any(candidate.sampled_contact for candidate in refined):
+                counts["sampled_contacts"] += 1
+            else:
+                counts["unresolved"] += 1
+    finally:
+        KeplerOrbit.state_at = original_state_at
+    return counts
+
+
+def _pair_batches(
+    pairs: Iterable[tuple[FailedSatellite, FailedSatellite]],
+    batch_size: int,
+    max_pairs: int | None,
+) -> Iterator[tuple[tuple[FailedSatellite, FailedSatellite], ...]]:
+    iterator = iter(pairs)
+    remaining = max_pairs
+    while remaining is None or remaining > 0:
+        take = batch_size if remaining is None else min(batch_size, remaining)
+        batch = tuple(islice(iterator, take))
+        if not batch:
+            return
+        yield batch
+        if remaining is not None:
+            remaining -= len(batch)
+
+
+def _run_parallel_pair_stream(
+    scenario: FailureScenario, graph: PlaneInteractionGraph, body: CollisionBody,
+    config: SimulationConfig, pairs: Iterable[tuple[FailedSatellite, FailedSatellite]],
+    theoretical_pairs: int, sampled_run: bool, pair_category: str,
+    progress_callback: ProgressCallback | None,
+    progress_interval_pairs: int, progress_interval_seconds: float,
+) -> SimulationMetrics:
+    """Bounded process-pool execution; only the parent reports progress."""
+    if progress_interval_pairs < 1:
+        raise ValueError("progress_interval_pairs must be positive")
+    if not math.isfinite(progress_interval_seconds) or progress_interval_seconds <= 0.0:
+        raise ValueError("progress_interval_seconds must be finite and positive")
+
+    start = time.perf_counter()
+    deadline = None if config.time_budget_s is None else start + config.time_budget_s
+    totals = {
+        "processed": 0, "clear": 0, "coarse_pairs": 0,
+        "coarse_intervals": 0, "refined_pairs": 0,
+        "refined_intervals": 0, "sampled_contacts": 0,
+        "unresolved": 0, "budget_errors": 0, "state_calls": 0,
+    }
+    exhausted_stream = True
+    batches = iter(_pair_batches(pairs, config.worker_batch_size, config.max_pairs))
+    pending = set()
+    exhausted_batches = False
+    last_progress_pairs = 0
+    last_progress_time = start
+    max_pending = max(config.workers, config.workers * 2)
+
+    def report_progress(force: bool = False) -> None:
+        nonlocal last_progress_pairs, last_progress_time
+        if progress_callback is None or totals["processed"] == 0:
+            return
+        now = time.perf_counter()
+        if not force and (
+            totals["processed"] - last_progress_pairs < progress_interval_pairs
+            and now - last_progress_time < progress_interval_seconds
+        ):
+            return
+        progress_callback(SimulationProgress(
+            totals["processed"], theoretical_pairs, totals["clear"],
+            totals["coarse_pairs"], totals["coarse_intervals"],
+            totals["refined_pairs"], totals["refined_intervals"],
+            totals["sampled_contacts"], totals["unresolved"],
+            totals["budget_errors"], totals["state_calls"], now - start,
+        ))
+        last_progress_pairs = totals["processed"]
+        last_progress_time = now
+
+    with ProcessPoolExecutor(
+        max_workers=config.workers,
+        initializer=_initialise_pair_worker,
+        initargs=(body, config),
+    ) as executor:
+        while pending or not exhausted_batches:
+            while not exhausted_batches and len(pending) < max_pending:
+                if deadline is not None and time.perf_counter() >= deadline:
+                    exhausted_stream = False
+                    exhausted_batches = True
+                    break
+                try:
+                    batch = next(batches)
+                except StopIteration:
+                    exhausted_batches = True
+                    break
+                pending.add(executor.submit(_evaluate_pair_batch, batch))
+            if not pending:
+                break
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                result = future.result()
+                for key, value in result.items():
+                    totals[key] += value
+                report_progress()
+
+    elapsed = time.perf_counter() - start
+    if config.max_pairs is not None and totals["processed"] < min(config.max_pairs, theoretical_pairs):
+        exhausted_stream = False
+    report_progress(force=True)
+    return SimulationMetrics(
+        scenario.name, scenario.failed_count, graph.retained_cross_plane_pairs,
+        theoretical_pairs, totals["processed"], totals["clear"],
+        totals["coarse_pairs"], totals["coarse_intervals"],
+        totals["refined_pairs"], totals["refined_intervals"],
+        totals["sampled_contacts"], totals["unresolved"],
+        totals["budget_errors"], totals["state_calls"], elapsed,
+        _peak_rss_mb(), exhausted_stream and totals["processed"] == theoretical_pairs,
+        sampled_run, pair_category, config.start_s, config.end_s,
+    )
+
+
 def _run_pair_stream(
     scenario: FailureScenario, graph: PlaneInteractionGraph, body: CollisionBody,
     config: SimulationConfig, pairs: Iterable[tuple[FailedSatellite, FailedSatellite]],
@@ -119,6 +316,12 @@ def _run_pair_stream(
     progress_interval_pairs: int = 1000,
     progress_interval_seconds: float = 5.0,
 ) -> SimulationMetrics:
+    if config.workers > 1:
+        return _run_parallel_pair_stream(
+            scenario, graph, body, config, pairs, theoretical_pairs,
+            sampled_run, pair_category, progress_callback,
+            progress_interval_pairs, progress_interval_seconds,
+        )
     if progress_interval_pairs < 1:
         raise ValueError("progress_interval_pairs must be positive")
     if not math.isfinite(progress_interval_seconds) or progress_interval_seconds <= 0.0:
