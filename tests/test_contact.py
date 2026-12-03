@@ -167,5 +167,77 @@ class FirstContactTests(unittest.TestCase):
         self.assertFalse(result.proven_no_contact)
 
 
+    def test_contact_at_closed_search_endpoint_is_retained(self):
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
+        result = find_first_contact(
+            first, second, self.body, self.body,
+            0.0, encounter_time, time_tolerance_s=1e-3,
+        )
+        self.assertIsNotNone(result.first_observed_contact_bracket_s)
+        lower, upper = result.first_observed_contact_bracket_s
+        self.assertLessEqual(lower, encounter_time)
+        self.assertLessEqual(upper, encounter_time)
+        self.assertTrue(any(
+            candidate.start_s <= encounter_time <= candidate.end_s
+            for candidate in result.candidate_intervals
+        ))
+
+    def test_search_start_exactly_at_contact_entry_is_immediate(self):
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
+        entry_time = encounter_time - math.asin(
+            2.0 / RADIUS_M
+        ) / reference.mean_motion_rad_s
+        result = find_first_contact(
+            first, second, self.body, self.body,
+            entry_time, 300.0, time_tolerance_s=1e-3,
+        )
+        self.assertEqual(
+            result.first_observed_contact_bracket_s,
+            (entry_time, entry_time),
+        )
+        self.assertTrue(result.has_globally_earliest_contact_bracket)
+        self.assertEqual(result.unresolved_intervals, ())
+
+    def test_later_contact_window_does_not_replace_first_window(self):
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
+        wide_body = CollisionBody(1_000.0)
+        period = math.tau / reference.mean_motion_rad_s
+        result = find_first_contact(
+            first, second, wide_body, wide_body,
+            0.0, period, time_tolerance_s=0.05,
+            refinement_time_tolerance_s=0.003125,
+        )
+        self.assertIsNotNone(result.first_observed_contact_bracket_s)
+        lower, upper = result.first_observed_contact_bracket_s
+        second_crossing = encounter_time + period / 2.0
+        self.assertLess(upper, second_crossing)
+        self.assertTrue(any(
+            candidate.start_s <= second_crossing <= candidate.end_s
+            for candidate in result.candidate_intervals
+        ))
+        self.assertTrue(result.has_globally_earliest_contact_bracket)
+
+
 if __name__ == "__main__":
     unittest.main()
