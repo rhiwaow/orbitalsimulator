@@ -30,6 +30,14 @@ class CandidatePairTests(unittest.TestCase):
 
 
 class SimulationPrototypeTests(unittest.TestCase):
+    def test_simulation_config_rejects_invalid_tolerances(self):
+        with self.assertRaises(ValueError):
+            SimulationConfig(screening_tolerance_s=0.0)
+        with self.assertRaises(ValueError):
+            SimulationConfig(screening_tolerance_s=1.0, refinement_tolerance_s=2.0)
+        with self.assertRaises(ValueError):
+            SimulationConfig(max_intervals_per_pair=0)
+
     def test_temporal_screening_runs_over_graph_filtered_pairs(self):
         mu = 3.986004418e14
         a = KeplerOrbit(7_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0, mu)
