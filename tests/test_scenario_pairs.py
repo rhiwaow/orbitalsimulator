@@ -23,6 +23,10 @@ class CandidatePairTests(unittest.TestCase):
         ids = {tuple(sorted((a.satellite_id, b.satellite_id))) for a, b in pairs}
         self.assertEqual(ids, {(0, 1), (0, 2), (1, 2)})
         self.assertEqual(count_candidate_satellite_pairs(scenario, graph), 3)
+        self.assertEqual(count_candidate_satellite_pairs(scenario, graph, same_plane=True), 1)
+        self.assertEqual(count_candidate_satellite_pairs(scenario, graph, same_plane=False), 2)
+        self.assertEqual(len(list(iter_candidate_satellite_pairs(scenario, graph, same_plane=True))), 1)
+        self.assertEqual(len(list(iter_candidate_satellite_pairs(scenario, graph, same_plane=False))), 2)
 
 
 class SimulationPrototypeTests(unittest.TestCase):
