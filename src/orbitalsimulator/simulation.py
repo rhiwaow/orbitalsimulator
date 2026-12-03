@@ -50,6 +50,7 @@ class SimulationMetrics:
     peak_rss_mb: float
     completed: bool
     sampled_run: bool
+    pair_category: str
 
 
 def _peak_rss_mb() -> float:
@@ -59,7 +60,7 @@ def _peak_rss_mb() -> float:
 def _run_pair_stream(
     scenario: FailureScenario, graph: PlaneInteractionGraph, body: CollisionBody,
     config: SimulationConfig, pairs: Iterable[tuple[FailedSatellite, FailedSatellite]],
-    theoretical_pairs: int, sampled_run: bool,
+    theoretical_pairs: int, sampled_run: bool, pair_category: str,
 ) -> SimulationMetrics:
     processed = clear = coarse_pairs = coarse_intervals = 0
     refined_pairs = refined_intervals = sampled_contacts = unresolved = budget_errors = 0
@@ -145,7 +146,7 @@ def run_scenario_screening(
     total_pairs = count_candidate_satellite_pairs(scenario, graph)
     return _run_pair_stream(
         scenario, graph, body, config,
-        iter_candidate_satellite_pairs(scenario, graph), total_pairs, False,
+        iter_candidate_satellite_pairs(scenario, graph), total_pairs, False, "all",
     )
 
 
