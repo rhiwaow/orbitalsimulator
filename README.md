@@ -66,13 +66,22 @@ on the curvature of the true relative trajectory.
 For each elliptic Kepler orbit, the acceleration magnitude is bounded by
 mu / (a * (1 - e))^2, because the orbital radius cannot fall below
 periapsis. The sum of the two individual bounds provides a global upper
-bound on relative acceleration. When both orbits use the same gravitational
-parameter and can be shown to remain sufficiently close throughout an
-interval, the implementation derives a tighter interval-local bound from
-the gravity-field Jacobian (whose operator norm is at most 2 * mu / r^3).
-It uses the smaller of the two bounds; if equal gravitational parameters or
-sufficient radial clearance cannot be established, it falls back to the
-global bound.
+bound on relative acceleration.
+
+For equal-gravitational-parameter orbits, the implementation can sometimes
+derive a much tighter bound. It first solves an implicit inequality for the
+maximum relative separation D over the interval:
+
+    D >= |p| + |v| * h + mu * D * h^2 / (rp - D)^3
+
+Here p and v are relative position and velocity at the interval midpoint,
+h is the half-interval duration, and rp is the smaller periapsis radius.
+This bound uses the fact that nearby satellites experience nearly the same
+central gravitational acceleration. Once D is bounded below rp, the
+gravity-field Jacobian gives a relative-acceleration bound of
+2 * mu * D / (rp - D)^3. The implementation uses the smaller of this and
+the original global bound. If a safe solution cannot be established, it
+falls back to the global bound.
 
 Over a half-interval of duration h, the maximum position deviation from the
 midpoint tangent line is bounded by 0.5 * A_max * h^2. The implementation

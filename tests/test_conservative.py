@@ -4,6 +4,7 @@ import unittest
 from orbitalsimulator.collision import CollisionBody
 from orbitalsimulator.conservative import (
     CollisionCandidateInterval,
+    _implicit_relative_separation_bound,
     _norm,
     _relative_acceleration_bound,
     _relative_state,
@@ -80,11 +81,17 @@ class ConservativeEncounterTests(unittest.TestCase):
         self.assertTrue(result[0].sampled_contact)
 
     def test_budget_exhaustion_is_not_silently_reported_as_clear(self):
-        first = orbit()
-        second = orbit(mean_anomaly_at_epoch_rad=1e-5)
+        reference = orbit()
+        encounter_time = 123.456
+        mean_anomaly = -reference.mean_motion_rad_s * encounter_time
+        first = orbit(mean_anomaly_at_epoch_rad=mean_anomaly)
+        second = orbit(
+            inclination_rad=math.pi / 2.0,
+            mean_anomaly_at_epoch_rad=mean_anomaly,
+        )
         with self.assertRaises(RuntimeError):
             find_collision_candidate_intervals(
-                first, second, self.body, self.body, 0.0, 100.0,
+                first, second, self.body, self.body, 0.0, 300.0,
                 time_tolerance_s=1e-12, max_intervals=1,
             )
 
@@ -153,6 +160,62 @@ class ConservativeEncounterTests(unittest.TestCase):
                 a - b for a, b in zip(accel_a, accel_b)
             ))
             self.assertLessEqual(relative_acceleration, bound * (1.0 + 1e-12))
+
+    def test_implicit_separation_bound_contains_propagated_separation(self):
+        first = orbit()
+        second = orbit(mean_anomaly_at_epoch_rad=1e-4)
+        midpoint_s = 10.0
+        half_width_s = 50.0
+        relative_position, relative_velocity = _relative_state(
+            first, second, midpoint_s
+        )
+        separation_bound = _implicit_relative_separation_bound(
+            MU_EARTH,
+            RADIUS_M,
+            relative_position,
+            relative_velocity,
+            half_width_s,
+        )
+        self.assertIsNotNone(separation_bound)
+        for index in range(101):
+            time_s = midpoint_s - half_width_s + index * half_width_s / 50.0
+            separation = _norm(_relative_state(first, second, time_s)[0])
+            self.assertLessEqual(separation, separation_bound)
+
+    def test_implicit_separation_bound_declines_unsafe_intervals(self):
+        # The linear estimate already reaches beyond periapsis, so no
+        # segment-clearance argument is available.
+        bound = _implicit_relative_separation_bound(
+            MU_EARTH,
+            RADIUS_M,
+            (RADIUS_M, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            10.0,
+        )
+        self.assertIsNone(bound)
+
+    def test_identical_states_have_zero_relative_acceleration_bound(self):
+        first = orbit()
+        relative_position, relative_velocity = _relative_state(first, first, 0.0)
+        bound = _relative_acceleration_bound(
+            first, first, relative_position, relative_velocity, 100.0
+        )
+        self.assertEqual(bound, 0.0)
+
+    def test_implicit_bound_falls_back_when_no_safe_root_is_found(self):
+        first = orbit()
+        # A long interval and a large relative velocity make the implicit
+        # clearance condition unavailable; the global bound remains valid.
+        second = orbit(mean_anomaly_at_epoch_rad=math.pi)
+        relative_position, relative_velocity = _relative_state(first, second, 0.0)
+        bound = _relative_acceleration_bound(
+            first, second, relative_position, relative_velocity, 10_000.0
+        )
+        global_bound = (
+            first.mu_m3_s2 / RADIUS_M**2
+            + second.mu_m3_s2 / RADIUS_M**2
+        )
+        self.assertEqual(bound, global_bound)
 
     def test_different_mu_uses_original_global_bound(self):
         first = orbit()
