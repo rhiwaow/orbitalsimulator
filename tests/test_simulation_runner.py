@@ -1,0 +1,82 @@
+import unittest
+from unittest.mock import patch
+
+from orbitalsimulator.collision import CollisionBody
+from orbitalsimulator.constellation import FailedSatellite, FailureScenario
+from orbitalsimulator.interaction import PlaneInteractionGraph
+from orbitalsimulator.orbit import KeplerOrbit
+from orbitalsimulator.conservative import find_collision_candidate_intervals
+from orbitalsimulator.simulation import (
+    SimulationConfig,
+    SimulationProgress,
+    run_scenario_screening,
+)
+
+
+class SimulationRunnerTests(unittest.TestCase):
+    def _scenario_and_graph(self):
+        mu = 3.986004418e14
+        first_orbit = KeplerOrbit(7_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0, mu)
+        second_orbit = KeplerOrbit(7_000_000.0, 0.0, 0.0, 0.0, 0.0, 3.141592653589793, mu)
+        failures = (
+            FailedSatellite(0, 0, 0, None, first_orbit),
+            FailedSatellite(1, 0, 1, None, second_orbit),
+        )
+        scenario = FailureScenario("test", 42, failures, ())
+        body = CollisionBody.from_projected_area(1.0)
+        graph = PlaneInteractionGraph(1, ((0, 0),), 2.0 * body.radius_m, 0, 0)
+        return scenario, graph, body
+
+    def test_config_exposes_explicit_closed_interval(self):
+        config = SimulationConfig(start_s=86_400.0, horizon_s=86_400.0)
+        self.assertEqual(config.start_s, 86_400.0)
+        self.assertEqual(config.end_s, 172_800.0)
+
+    def test_screening_uses_configured_interval_and_reports_progress(self):
+        scenario, graph, body = self._scenario_and_graph()
+        config = SimulationConfig(
+            start_s=86_400.0,
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+        )
+        updates = []
+
+        with patch(
+            "orbitalsimulator.simulation.find_collision_candidate_intervals",
+            wraps=find_collision_candidate_intervals,
+        ) as detector:
+            metrics = run_scenario_screening(
+                scenario, graph, body, config,
+                progress_callback=updates.append,
+                progress_interval_pairs=1,
+            )
+
+        self.assertEqual(detector.call_args.args[4:6], (86_400.0, 86_410.0))
+        self.assertEqual(metrics.start_s, 86_400.0)
+        self.assertEqual(metrics.end_s, 86_410.0)
+        self.assertEqual(metrics.processed_pairs, 1)
+        self.assertTrue(metrics.completed)
+        self.assertEqual(len(updates), 1)
+        self.assertIsInstance(updates[0], SimulationProgress)
+        self.assertEqual(updates[0].processed_pairs, 1)
+        self.assertEqual(updates[0].total_pairs, 1)
+
+    def test_progress_interval_must_be_positive(self):
+        scenario, graph, body = self._scenario_and_graph()
+        with self.assertRaises(ValueError):
+            run_scenario_screening(
+                scenario, graph, body,
+                progress_callback=lambda progress: None,
+                progress_interval_pairs=0,
+            )
+        with self.assertRaises(ValueError):
+            run_scenario_screening(
+                scenario, graph, body,
+                progress_callback=lambda progress: None,
+                progress_interval_seconds=0.0,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
