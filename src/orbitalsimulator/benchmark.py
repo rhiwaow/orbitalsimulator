@@ -1,15 +1,15 @@
-"""Command-line full-constellation prototype benchmark.
+"""Command-line full-constellation simulation runner.
 
 Example:
-    PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 1000
-
-Use --sample-pairs 0 to screen every graph-filtered failed-satellite pair.
+    PYTHONPATH=src python -m orbitalsimulator.benchmark --sample-pairs 0 --progress
 """
 from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
 import json
+from pathlib import Path
+import sys
 import time
 
 from .collision import CollisionBody
@@ -19,7 +19,10 @@ from .constellation import (
 )
 from .interaction import build_plane_interaction_graph
 from .pairs import count_candidate_satellite_pairs
-from .simulation import SimulationConfig, run_scenario_sample, run_scenario_screening
+from .simulation import (
+    SimulationConfig, SimulationProgress, run_scenario_sample,
+    run_scenario_screening,
+)
 
 
 def _scenario_summary(scenario) -> dict:
@@ -30,6 +33,7 @@ def _scenario_summary(scenario) -> dict:
     )
     return {
         "name": scenario.name,
+        "seed": scenario.seed,
         "failures": scenario.failed_count,
         "deployment_batches": len(scenario.batches),
         "populated_planes": populated_planes,
@@ -37,21 +41,56 @@ def _scenario_summary(scenario) -> dict:
     }
 
 
+def _progress_report(label: str, interval_pairs: int):
+    def report(progress: SimulationProgress) -> None:
+        total = progress.total_pairs
+        percent = 100.0 * progress.processed_pairs / total if total else 100.0
+        print(
+            f"\r{label}: {progress.processed_pairs:,}/{total:,} pairs "
+            f"({percent:5.1f}%) | {progress.pairs_per_second:,.1f} pairs/s | "
+            f"{progress.elapsed_seconds:,.1f}s | "
+            f"clear {progress.proven_clear_pairs:,} | "
+            f"candidates {progress.coarse_candidate_pairs:,} | "
+            f"unresolved {progress.unresolved_pairs:,} | "
+            f"state calls {progress.state_propagation_calls:,}",
+            file=sys.stderr, end="", flush=True,
+        )
+        if progress.processed_pairs == total:
+            print(file=sys.stderr, flush=True)
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--failure-count", type=int, default=5000)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=42,
+                        help="constellation and failure-scenario seed")
     parser.add_argument("--sample-pairs", type=int, default=1000,
                         help="uniform reservoir sample size; 0 means all pairs")
     parser.add_argument("--geometry", choices=("deployed", "stowed", "both"), default="deployed")
-    parser.add_argument("--horizon-days", type=float, default=7.0)
+    parser.add_argument("--start-days", type=float, default=0.0,
+                        help="start of the checked interval, measured from the orbital epoch")
+    parser.add_argument("--horizon-days", type=float, default=7.0,
+                        help="duration of the checked interval")
     parser.add_argument("--screening-tolerance-s", type=float, default=10.0)
     parser.add_argument("--refinement-tolerance-s", type=float, default=0.625)
     parser.add_argument("--max-intervals", type=int, default=200000)
     parser.add_argument("--time-budget-s", type=float, default=None,
                         help="soft limit checked between pairs; one pair may overrun it")
     parser.add_argument("--no-refine", action="store_true")
+    parser.add_argument("--progress", action="store_true",
+                        help="show periodic progress on stderr (full runs only)")
+    parser.add_argument("--progress-interval-pairs", type=int, default=1000)
+    parser.add_argument("--output", type=Path, default=None,
+                        help="also write the JSON report to this path")
     args = parser.parse_args()
+
+    if args.sample_pairs < 0:
+        parser.error("--sample-pairs must be non-negative")
+    if args.start_days < 0.0 or args.horizon_days < 0.0:
+        parser.error("--start-days and --horizon-days must be non-negative")
+    if args.progress_interval_pairs < 1:
+        parser.error("--progress-interval-pairs must be positive")
 
     start = time.perf_counter()
     model_config = ConstellationConfig(seed=args.seed)
@@ -66,6 +105,7 @@ def main() -> None:
     }
     selected = bodies if args.geometry == "both" else {args.geometry: bodies[args.geometry]}
     simulation_config = SimulationConfig(
+        start_s=args.start_days*86400.0,
         horizon_s=args.horizon_days*86400.0,
         screening_tolerance_s=args.screening_tolerance_s,
         refinement_tolerance_s=args.refinement_tolerance_s,
@@ -94,9 +134,22 @@ def main() -> None:
             same_plane_pairs = count_candidate_satellite_pairs(scenario, graph, True)
             cross_plane_pairs = count_candidate_satellite_pairs(scenario, graph, False)
             if args.sample_pairs == 0:
-                metrics = run_scenario_screening(scenario, graph, body, simulation_config)
+                callback = (
+                    _progress_report(f"{geometry_name}/{scenario.name}", args.progress_interval_pairs)
+                    if args.progress else None
+                )
+                metrics = run_scenario_screening(
+                    scenario, graph, body, simulation_config,
+                    callback, args.progress_interval_pairs,
+                )
                 screening = {"all": asdict(metrics)}
             else:
+                if args.progress:
+                    print(
+                        "Progress display is available for exhaustive runs; "
+                        "sampled runs report their results at completion.",
+                        file=sys.stderr,
+                    )
                 seed_offset = 0 if scenario.name == "random" else 1000
                 screening = {}
                 for category, same_plane in (("same_plane", True), ("cross_plane", False)):
@@ -115,11 +168,30 @@ def main() -> None:
             }
 
     output = {
+        "run": {
+            "schema_version": 1,
+            "constellation_seed": args.seed,
+            "failure_scenario_seeds": {
+                "random": random_scenario.seed,
+                "batch": batch_scenario.seed,
+                "batch_placement_seed": args.seed + 1,
+                "batch_orbit_seed": args.seed + 2,
+            },
+            "failure_count": args.failure_count,
+            "geometry": args.geometry,
+            "simulation_config": asdict(simulation_config),
+            "sample_pairs": args.sample_pairs,
+            "sample_seed_rule": "constellation seed + scenario offset + category offset",
+            "sampled_run": args.sample_pairs != 0,
+        },
         "model": {
             "plane_count": len(planes),
             "satellite_count": total_satellites(planes),
             "failure_count": args.failure_count,
             "seed": args.seed,
+            "shells": [asdict(shell) for shell in model_config.shells],
+            "earth_radius_m": model_config.earth_radius_m,
+            "gravitational_parameter_m3_s2": model_config.gravitational_parameter_m3_s2,
             "eccentricity_range": [model_config.eccentricity_min, model_config.eccentricity_max],
             "semi_major_axis_deviation_m": model_config.semi_major_axis_deviation_m,
             "individual_eccentricity_deviation": model_config.eccentricity_deviation,
@@ -133,7 +205,10 @@ def main() -> None:
         "scenarios": scenarios,
         "total_elapsed_seconds": time.perf_counter()-start,
     }
-    print(json.dumps(output, indent=2, sort_keys=True))
+    rendered = json.dumps(output, indent=2, sort_keys=True)
+    if args.output is not None:
+        args.output.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
 
 
 if __name__ == "__main__":
