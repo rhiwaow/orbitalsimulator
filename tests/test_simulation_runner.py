@@ -62,6 +62,38 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(updates[0].processed_pairs, 1)
         self.assertEqual(updates[0].total_pairs, 1)
 
+    def test_exact_state_cache_counts_hits_and_misses(self):
+        scenario, graph, body = self._scenario_and_graph()
+
+        def repeated_state_queries(first, second, *args, **kwargs):
+            first.state_at(123.0)
+            first.state_at(123.0)
+            second.state_at(456.0)
+            second.state_at(456.0)
+            return []
+
+        with patch(
+            "orbitalsimulator.simulation.find_collision_candidate_intervals",
+            side_effect=repeated_state_queries,
+        ):
+            metrics = run_scenario_screening(
+                scenario, graph, body,
+                SimulationConfig(
+                    horizon_s=10.0,
+                    screening_tolerance_s=1.0,
+                    refinement_tolerance_s=0.5,
+                    cache_state_at=True,
+                ),
+            )
+
+        self.assertEqual(metrics.state_propagation_calls, 4)
+        self.assertEqual(metrics.state_cache_hits, 2)
+        self.assertEqual(metrics.state_cache_misses, 2)
+
+    def test_state_cache_requires_single_process(self):
+        with self.assertRaises(ValueError):
+            SimulationConfig(workers=2, cache_state_at=True)
+
     def test_parallel_screening_matches_serial_metrics(self):
         scenario, graph, body = self._scenario_and_graph()
         base = SimulationConfig(

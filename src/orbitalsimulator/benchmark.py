@@ -71,7 +71,9 @@ def _progress_report(label: str):
             f"clear {progress.proven_clear_pairs:,} | "
             f"candidates {progress.coarse_candidate_pairs:,} | "
             f"unresolved {progress.unresolved_pairs:,} | "
-            f"state calls {progress.state_propagation_calls:,}",
+            f"state calls {progress.state_propagation_calls:,} | "
+            f"cache hits {progress.state_cache_hits:,} | "
+            f"misses {progress.state_cache_misses:,}",
             file=sys.stderr, end="", flush=True,
         )
         if progress.processed_pairs == total:
@@ -88,6 +90,8 @@ def main() -> None:
                         help="number of worker processes (default: 1)")
     parser.add_argument("--worker-batch-size", type=int, default=8,
                         help="pairs submitted per worker task (default: 8)")
+    parser.add_argument("--cache-state-at", action="store_true",
+                        help="cache exact state_at results by satellite ID and time (single-process only)")
     parser.add_argument("--sample-pairs", type=int, default=1000,
                         help="uniform reservoir sample size; 0 means all pairs")
     parser.add_argument("--geometry", choices=("deployed", "stowed", "both"), default="deployed")
@@ -111,6 +115,8 @@ def main() -> None:
 
     if args.workers < 1 or args.worker_batch_size < 1:
         parser.error("--workers and --worker-batch-size must be positive")
+    if args.cache_state_at and args.workers != 1:
+        parser.error("--cache-state-at requires --workers 1")
     if args.sample_pairs < 0:
         parser.error("--sample-pairs must be non-negative")
     if not math.isfinite(args.start_days) or not math.isfinite(args.horizon_days):
@@ -138,6 +144,7 @@ def main() -> None:
         start_s=args.start_days*86400.0,
         workers=args.workers,
         worker_batch_size=args.worker_batch_size,
+        cache_state_at=args.cache_state_at,
         horizon_s=args.horizon_days*86400.0,
         screening_tolerance_s=args.screening_tolerance_s,
         refinement_tolerance_s=args.refinement_tolerance_s,
