@@ -59,14 +59,50 @@ def _linear_segment_minimum(
     return _norm(linear_position)
 
 
-def _relative_acceleration_bound(first: KeplerOrbit, second: KeplerOrbit) -> float:
-    """Global bound |a1-a2| <= mu1/rp1^2 + mu2/rp2^2."""
+def _relative_acceleration_bound(
+    first: KeplerOrbit,
+    second: KeplerOrbit,
+    relative_position: tuple[float, float, float],
+    relative_velocity: tuple[float, float, float],
+    half_width_s: float,
+) -> float:
+    """Bound relative acceleration throughout an interval centred at its midpoint.
+
+    The sum of the individual periapsis acceleration bounds first gives a
+    bound on how far apart the trajectories can get during the interval.
+    When both orbits use the same gravitational parameter and that distance
+    is smaller than the minimum periapsis radius, the gravity-field Jacobian
+    gives a tighter bound: its operator norm is at most 2*mu/r_min^3.
+    Otherwise the original sum-of-accelerations bound is retained.
+    """
     first_periapsis = first.semi_major_axis_m * (1.0 - first.eccentricity)
     second_periapsis = second.semi_major_axis_m * (1.0 - second.eccentricity)
-    return (
-        first.mu_m3_s2 / (first_periapsis * first_periapsis)
-        + second.mu_m3_s2 / (second_periapsis * second_periapsis)
+    first_bound = first.mu_m3_s2 / (first_periapsis * first_periapsis)
+    second_bound = second.mu_m3_s2 / (second_periapsis * second_periapsis)
+    global_bound = first_bound + second_bound
+
+    if first.mu_m3_s2 != second.mu_m3_s2:
+        return global_bound
+
+    # Taylor's theorem and |r_rel''| <= global_bound bound the separation
+    # everywhere in this interval, using state values at its midpoint.
+    maximum_separation = (
+        _norm(relative_position)
+        + _norm(relative_velocity) * half_width_s
+        + 0.5 * global_bound * half_width_s * half_width_s
     )
+    minimum_periapsis = min(first_periapsis, second_periapsis)
+    if maximum_separation >= minimum_periapsis:
+        return global_bound
+
+    # Every point on the segment joining the two satellite positions is at
+    # least minimum_periapsis - maximum_separation from Earth's centre.
+    # The Jacobian of -mu*r/|r|^3 has operator norm <= 2*mu/|r|^3.
+    clearance = minimum_periapsis - maximum_separation
+    local_bound = (
+        2.0 * first.mu_m3_s2 * maximum_separation / (clearance**3)
+    )
+    return min(global_bound, local_bound)
 
 
 def find_collision_candidate_intervals(
@@ -109,7 +145,6 @@ def find_collision_candidate_intervals(
         raise ValueError("max_intervals must be positive")
 
     contact_distance = collision_distance(first_body, second_body)
-    acceleration_bound = _relative_acceleration_bound(first, second)
     candidates: list[CollisionCandidateInterval] = []
     visited = 0
 
@@ -126,6 +161,9 @@ def find_collision_candidate_intervals(
             first, second, midpoint_s
         )
         half_width_s = (upper_s - lower_s) / 2.0
+        acceleration_bound = _relative_acceleration_bound(
+            first, second, relative_position, relative_velocity, half_width_s
+        )
 
         linear_minimum = _linear_segment_minimum(
             relative_position, relative_velocity, half_width_s
@@ -199,7 +237,6 @@ def refine_collision_candidate_intervals(
         raise ValueError("max_intervals must be positive")
 
     contact_distance = collision_distance(first_body, second_body)
-    acceleration_bound = _relative_acceleration_bound(first, second)
     refined: list[CollisionCandidateInterval] = []
     visited = 0
 
@@ -217,6 +254,9 @@ def refine_collision_candidate_intervals(
             first, second, midpoint_s
         )
         half_width_s = (upper_s - lower_s) / 2.0
+        acceleration_bound = _relative_acceleration_bound(
+            first, second, relative_position, relative_velocity, half_width_s
+        )
         linear_minimum = _linear_segment_minimum(
             relative_position, relative_velocity, half_width_s
         )
