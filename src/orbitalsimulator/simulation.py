@@ -117,9 +117,12 @@ def _run_pair_stream(
     theoretical_pairs: int, sampled_run: bool, pair_category: str,
     progress_callback: ProgressCallback | None = None,
     progress_interval_pairs: int = 1000,
+    progress_interval_seconds: float = 5.0,
 ) -> SimulationMetrics:
     if progress_interval_pairs < 1:
         raise ValueError("progress_interval_pairs must be positive")
+    if not math.isfinite(progress_interval_seconds) or progress_interval_seconds <= 0.0:
+        raise ValueError("progress_interval_seconds must be finite and positive")
 
     processed = clear = coarse_pairs = coarse_intervals = 0
     refined_pairs = refined_intervals = sampled_contacts = unresolved = budget_errors = 0
@@ -135,22 +138,29 @@ def _run_pair_stream(
     deadline = None if config.time_budget_s is None else start+config.time_budget_s
     exhausted_stream = True
     last_progress_pair = 0
+    last_progress_time = start
 
     def report_progress(force: bool = False) -> None:
-        nonlocal last_progress_pair
+        nonlocal last_progress_pair, last_progress_time
         if progress_callback is None:
             return
         if force and processed == last_progress_pair and processed != 0:
             return
-        if not force and processed - last_progress_pair < progress_interval_pairs:
+        now = time.perf_counter()
+        if (
+            not force
+            and processed - last_progress_pair < progress_interval_pairs
+            and now - last_progress_time < progress_interval_seconds
+        ):
             return
-        elapsed = time.perf_counter() - start
+        elapsed = now - start
         progress_callback(SimulationProgress(
             processed, theoretical_pairs, clear, coarse_pairs, coarse_intervals,
             refined_pairs, refined_intervals, sampled_contacts, unresolved,
             budget_errors, state_calls, elapsed,
         ))
         last_progress_pair = processed
+        last_progress_time = now
 
     KeplerOrbit.state_at = counted_state_at
     try:
@@ -229,12 +239,13 @@ def run_scenario_screening(
     config: SimulationConfig = SimulationConfig(),
     progress_callback: ProgressCallback | None = None,
     progress_interval_pairs: int = 1000,
+    progress_interval_seconds: float = 5.0,
 ) -> SimulationMetrics:
     total_pairs = count_candidate_satellite_pairs(scenario, graph)
     return _run_pair_stream(
         scenario, graph, body, config,
         iter_candidate_satellite_pairs(scenario, graph), total_pairs, False, "all",
-        progress_callback, progress_interval_pairs,
+        progress_callback, progress_interval_pairs, progress_interval_seconds,
     )
 
 
@@ -245,11 +256,12 @@ def run_scenario_sample(
     same_plane: bool | None = None,
     progress_callback: ProgressCallback | None = None,
     progress_interval_pairs: int = 1000,
+    progress_interval_seconds: float = 5.0,
 ) -> SimulationMetrics:
     total_pairs = count_candidate_satellite_pairs(scenario, graph, same_plane)
     pairs = sample_candidate_satellite_pairs(scenario, graph, sample_size, seed, same_plane)
     category = "all" if same_plane is None else ("same_plane" if same_plane else "cross_plane")
     return _run_pair_stream(
         scenario, graph, body, config, pairs, total_pairs, True, category,
-        progress_callback, progress_interval_pairs,
+        progress_callback, progress_interval_pairs, progress_interval_seconds,
     )
