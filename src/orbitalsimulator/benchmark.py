@@ -90,8 +90,11 @@ def main() -> None:
                         help="number of worker processes (default: 1)")
     parser.add_argument("--worker-batch-size", type=int, default=8,
                         help="pairs submitted per worker task (default: 8)")
-    parser.add_argument("--cache-state-at", action="store_true",
-                        help="cache exact state_at results by satellite ID and time (one independent cache per worker)")
+    cache_group = parser.add_mutually_exclusive_group()
+    cache_group.add_argument("--cache-state-at", action="store_true",
+                             help="use one independent exact state_at cache per worker")
+    cache_group.add_argument("--shared-cache-state-at", action="store_true",
+                             help="use one exact state_at cache shared by all worker processes")
     parser.add_argument("--sample-pairs", type=int, default=1000,
                         help="uniform reservoir sample size; 0 means all pairs")
     parser.add_argument("--geometry", choices=("deployed", "stowed", "both"), default="deployed")
@@ -143,6 +146,7 @@ def main() -> None:
         workers=args.workers,
         worker_batch_size=args.worker_batch_size,
         cache_state_at=args.cache_state_at,
+        shared_cache_state_at=args.shared_cache_state_at,
         horizon_s=args.horizon_days*86400.0,
         screening_tolerance_s=args.screening_tolerance_s,
         refinement_tolerance_s=args.refinement_tolerance_s,
