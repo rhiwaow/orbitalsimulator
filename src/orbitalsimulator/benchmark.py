@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -59,7 +60,7 @@ def _scenario_summary(scenario) -> dict:
     }
 
 
-def _progress_report(label: str, interval_pairs: int):
+def _progress_report(label: str):
     def report(progress: SimulationProgress) -> None:
         total = progress.total_pairs
         percent = 100.0 * progress.processed_pairs / total if total else 100.0
@@ -106,12 +107,14 @@ def main() -> None:
 
     if args.sample_pairs < 0:
         parser.error("--sample-pairs must be non-negative")
+    if not math.isfinite(args.start_days) or not math.isfinite(args.horizon_days):
+        parser.error("--start-days and --horizon-days must be finite")
     if args.start_days < 0.0 or args.horizon_days < 0.0:
         parser.error("--start-days and --horizon-days must be non-negative")
     if args.progress_interval_pairs < 1:
         parser.error("--progress-interval-pairs must be positive")
-    if args.progress_interval_seconds <= 0.0:
-        parser.error("--progress-interval-seconds must be positive")
+    if not math.isfinite(args.progress_interval_seconds) or args.progress_interval_seconds <= 0.0:
+        parser.error("--progress-interval-seconds must be finite and positive")
 
     start = time.perf_counter()
     model_config = ConstellationConfig(seed=args.seed)
@@ -156,7 +159,7 @@ def main() -> None:
             cross_plane_pairs = count_candidate_satellite_pairs(scenario, graph, False)
             if args.sample_pairs == 0:
                 callback = (
-                    _progress_report(f"{geometry_name}/{scenario.name}", args.progress_interval_pairs)
+                    _progress_report(f"{geometry_name}/{scenario.name}")
                     if args.progress else None
                 )
                 metrics = run_scenario_screening(
