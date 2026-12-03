@@ -90,9 +90,9 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(metrics.state_cache_hits, 2)
         self.assertEqual(metrics.state_cache_misses, 2)
 
-    def test_state_cache_requires_single_process(self):
-        with self.assertRaises(ValueError):
-            SimulationConfig(workers=2, cache_state_at=True)
+    def test_state_cache_can_be_enabled_with_multiple_processes(self):
+        config = SimulationConfig(workers=2, cache_state_at=True)
+        self.assertTrue(config.cache_state_at)
 
     def test_parallel_screening_matches_serial_metrics(self):
         scenario, graph, body = self._scenario_and_graph()
@@ -102,7 +102,15 @@ class SimulationRunnerTests(unittest.TestCase):
             refinement_tolerance_s=0.5,
         )
         serial = run_scenario_screening(scenario, graph, body, base)
-        parallel = run_scenario_screening(
+        parallel_config = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+            workers=2,
+            worker_batch_size=1,
+        )
+        parallel = run_scenario_screening(scenario, graph, body, parallel_config)
+        parallel_cached = run_scenario_screening(
             scenario, graph, body,
             SimulationConfig(
                 horizon_s=10.0,
@@ -110,6 +118,7 @@ class SimulationRunnerTests(unittest.TestCase):
                 refinement_tolerance_s=0.5,
                 workers=2,
                 worker_batch_size=1,
+                cache_state_at=True,
             ),
         )
         for field in (
@@ -120,6 +129,15 @@ class SimulationRunnerTests(unittest.TestCase):
             "state_propagation_calls", "completed",
         ):
             self.assertEqual(getattr(parallel, field), getattr(serial, field), field)
+            self.assertEqual(
+                getattr(parallel_cached, field), getattr(serial, field), field
+            )
+        self.assertEqual(
+            parallel_cached.state_cache_hits + parallel_cached.state_cache_misses,
+            parallel_cached.state_propagation_calls,
+        )
+        self.assertGreater(parallel_cached.state_cache_misses, 0)
+        self.assertGreaterEqual(parallel_cached.peak_worker_rss_mb, 0.0)
 
     def test_progress_interval_must_be_positive(self):
         scenario, graph, body = self._scenario_and_graph()
