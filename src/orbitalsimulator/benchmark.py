@@ -90,18 +90,28 @@ def main() -> None:
             "graph_build_seconds": time.perf_counter()-graph_start,
         }
         for scenario in (random_scenario, batch_scenario):
-            pair_total = count_candidate_satellite_pairs(scenario, graph)
+            theoretical_pairs = count_candidate_satellite_pairs(scenario, graph)
+            same_plane_pairs = count_candidate_satellite_pairs(scenario, graph, True)
+            cross_plane_pairs = count_candidate_satellite_pairs(scenario, graph, False)
             if args.sample_pairs == 0:
                 metrics = run_scenario_screening(scenario, graph, body, simulation_config)
+                screening = {"all": asdict(metrics)}
             else:
-                sample_seed = args.seed + (0 if scenario.name == "random" else 1000)
-                metrics = run_scenario_sample(
-                    scenario, graph, body, args.sample_pairs, sample_seed, simulation_config
-                )
+                seed_offset = 0 if scenario.name == "random" else 1000
+                screening = {}
+                for category, same_plane in (("same_plane", True), ("cross_plane", False)):
+                    metrics = run_scenario_sample(
+                        scenario, graph, body, args.sample_pairs,
+                        args.seed + seed_offset + (1 if same_plane else 2),
+                        simulation_config, same_plane,
+                    )
+                    screening[category] = asdict(metrics)
             scenarios[f"{geometry_name}_{scenario.name}"] = {
                 "scenario": _scenario_summary(scenario),
-                "candidate_satellite_pairs": pair_total,
-                "screening": asdict(metrics),
+                "candidate_satellite_pairs": theoretical_pairs,
+                "same_plane_candidate_pairs": same_plane_pairs,
+                "cross_plane_candidate_pairs": cross_plane_pairs,
+                "screening": screening,
             }
 
     output = {
