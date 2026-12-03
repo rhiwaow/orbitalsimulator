@@ -1,0 +1,25 @@
+name: Java tests
+
+on:
+  push:
+    paths:
+      - "java/**"
+      - ".github/workflows/java.yml"
+  pull_request:
+    paths:
+      - "java/**"
+      - ".github/workflows/java.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Run Java tests
+        working-directory: java
+        run: mvn --batch-mode test
