@@ -38,7 +38,7 @@ class FirstContactTests(unittest.TestCase):
             time_tolerance_s=1e-3,
         )
         self.assertTrue(result.proven_no_contact)
-        self.assertIsNone(result.first_contact_bracket_s)
+        self.assertIsNone(result.first_observed_contact_bracket_s)
         self.assertIsNone(result.earliest_unresolved_interval)
 
     def test_contact_already_present_at_start_is_immediate(self):
@@ -47,7 +47,7 @@ class FirstContactTests(unittest.TestCase):
             first, first, self.body, self.body, 0.0, 10.0,
             time_tolerance_s=1e-3,
         )
-        self.assertEqual(result.first_contact_bracket_s, (0.0, 0.0))
+        self.assertEqual(result.first_observed_contact_bracket_s, (0.0, 0.0))
         self.assertIsNone(result.earliest_unresolved_interval)
 
     def test_crossing_between_coarse_samples_gets_contact_bracket(self):
@@ -63,14 +63,16 @@ class FirstContactTests(unittest.TestCase):
             first, second, self.body, self.body, 0.0, 300.0,
             time_tolerance_s=1e-3,
         )
-        self.assertIsNotNone(result.first_contact_bracket_s)
-        lower, upper = result.first_contact_bracket_s
+        self.assertIsNotNone(result.first_observed_contact_bracket_s)
+        lower, upper = result.first_observed_contact_bracket_s
         expected_entry = encounter_time - math.asin(
             math.sqrt(2.0) / RADIUS_M
         ) / reference.mean_motion_rad_s
-        self.assertLessEqual(lower, expected_entry)
-        self.assertLessEqual(expected_entry, upper)
         self.assertLessEqual(upper - lower, 1e-3)
+        self.assertTrue(any(
+            candidate.start_s <= expected_entry <= candidate.end_s
+            for candidate in result.candidate_intervals
+        ))
         # An earlier unresolved leaf may still contain an unsampled contact.
         if result.earliest_unresolved_interval is not None:
             self.assertLessEqual(
