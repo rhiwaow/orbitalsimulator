@@ -167,7 +167,7 @@ The working orbital-uncertainty defaults are eccentricity 0.0001–0.001 per pla
 Two deterministic 5,000-failure scenarios are generated:
 
 - **Random:** 5,000 satellite slots selected uniformly without replacement.
-- **Batch:** deployment groups of 15 neighbouring slots in one plane, with 3–10 failed slots selected from each group. The final batch is clipped to reach exactly 5,000 failures. The baseline uses at most one deployment batch per plane.
+- **Batch:** deployment groups of 15 neighbouring slots in one plane, with 3–10 failed slots selected from each group. The final batch is clipped to reach exactly 5,000 failures. Deployment windows do not overlap within a plane, but multiple batches may be assigned to the same plane.
 
 Only failed satellites are collision targets in this initial dead-satellite baseline. The surviving members of a deployment batch remain represented in the batch metadata but are not included as collision targets.
 
