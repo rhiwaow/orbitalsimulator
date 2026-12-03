@@ -62,6 +62,33 @@ class SimulationRunnerTests(unittest.TestCase):
         self.assertEqual(updates[0].processed_pairs, 1)
         self.assertEqual(updates[0].total_pairs, 1)
 
+    def test_parallel_screening_matches_serial_metrics(self):
+        scenario, graph, body = self._scenario_and_graph()
+        base = SimulationConfig(
+            horizon_s=10.0,
+            screening_tolerance_s=1.0,
+            refinement_tolerance_s=0.5,
+        )
+        serial = run_scenario_screening(scenario, graph, body, base)
+        parallel = run_scenario_screening(
+            scenario, graph, body,
+            SimulationConfig(
+                horizon_s=10.0,
+                screening_tolerance_s=1.0,
+                refinement_tolerance_s=0.5,
+                workers=2,
+                worker_batch_size=1,
+            ),
+        )
+        for field in (
+            "processed_pairs", "proven_clear_pairs", "coarse_candidate_pairs",
+            "coarse_candidate_intervals", "refined_candidate_pairs",
+            "refined_candidate_intervals", "sampled_contact_pairs",
+            "unresolved_pairs", "interval_budget_exhaustions",
+            "state_propagation_calls", "completed",
+        ):
+            self.assertEqual(getattr(parallel, field), getattr(serial, field), field)
+
     def test_progress_interval_must_be_positive(self):
         scenario, graph, body = self._scenario_and_graph()
         with self.assertRaises(ValueError):

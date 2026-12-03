@@ -84,6 +84,10 @@ def main() -> None:
     parser.add_argument("--failure-count", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=42,
                         help="constellation and failure-scenario seed")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="number of worker processes (default: 1)")
+    parser.add_argument("--worker-batch-size", type=int, default=8,
+                        help="pairs submitted per worker task (default: 8)")
     parser.add_argument("--sample-pairs", type=int, default=1000,
                         help="uniform reservoir sample size; 0 means all pairs")
     parser.add_argument("--geometry", choices=("deployed", "stowed", "both"), default="deployed")
@@ -105,6 +109,8 @@ def main() -> None:
                         help="also write the JSON report to this path")
     args = parser.parse_args()
 
+    if args.workers < 1 or args.worker_batch_size < 1:
+        parser.error("--workers and --worker-batch-size must be positive")
     if args.sample_pairs < 0:
         parser.error("--sample-pairs must be non-negative")
     if not math.isfinite(args.start_days) or not math.isfinite(args.horizon_days):
@@ -130,6 +136,8 @@ def main() -> None:
     selected = bodies if args.geometry == "both" else {args.geometry: bodies[args.geometry]}
     simulation_config = SimulationConfig(
         start_s=args.start_days*86400.0,
+        workers=args.workers,
+        worker_batch_size=args.worker_batch_size,
         horizon_s=args.horizon_days*86400.0,
         screening_tolerance_s=args.screening_tolerance_s,
         refinement_tolerance_s=args.refinement_tolerance_s,
