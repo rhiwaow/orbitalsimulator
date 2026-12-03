@@ -84,6 +84,8 @@ def main() -> None:
     parser.add_argument("--failure-count", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=42,
                         help="constellation and failure-scenario seed")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="number of worker processes (default: 1)")
                         help="number of worker processes (default: 1)")
     parser.add_argument("--worker-batch-size", type=int, default=8,
                         help="pairs submitted per worker task (default: 8)")
